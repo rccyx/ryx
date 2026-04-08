@@ -1,0 +1,99 @@
+BasedOnStyle: LLVM
+
+Language: Cpp
+Standard: c++23
+
+# hard wrap target for readable diffs (prettier: printWidth).
+ColumnLimit: 83
+
+# enforce unix lf line endings across platforms (prettier: endOfLine: 'lf').
+LineEnding: LF
+
+# two-space project indentation, no tabs (prettier: tabWidth: 2, useTabs: false).
+IndentWidth: 2
+ContinuationIndentWidth: 4
+TabWidth: 2
+UseTab: Never
+
+# keep pointers/references attached to the type: std::string* p, const T& v.
+DerivePointerAlignment: false
+PointerAlignment: Left
+ReferenceAlignment: Left
+
+# align wrapped calls and expressions instead of creating ragged continuation blocks.
+AlignAfterOpenBracket: Align
+AlignArrayOfStructures: Left
+AlignConsecutiveAssignments: None
+AlignConsecutiveDeclarations: None
+AlignOperands: Align
+
+# avoid compressed function calls/declarations when they wrap.
+AllowAllArgumentsOnNextLine: false
+AllowAllParametersOfDeclarationOnNextLine: false
+
+# short constructs stay expanded, except empty functions and inline lambdas.
+AllowShortBlocksOnASingleLine: Never
+AllowShortCaseLabelsOnASingleLine: false
+AllowShortEnumsOnASingleLine: false
+AllowShortFunctionsOnASingleLine: Empty
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLambdasOnASingleLine: Inline
+AllowShortLoopsOnASingleLine: false
+
+AlwaysBreakAfterReturnType: None
+AlwaysBreakBeforeMultilineStrings: true
+
+# custom brace layout keeps functions/classes visually heavy without indenting namespace bodies.
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterCaseLabel: true
+  AfterClass: true
+  AfterControlStatement: MultiLine
+  AfterEnum: true
+  AfterFunction: true
+  AfterNamespace: false
+  AfterStruct: true
+  AfterUnion: true
+  BeforeCatch: true
+  BeforeElse: true
+  IndentBraces: false
+
+# constructor initializer lists become one item per line when they wrap.
+BreakConstructorInitializers: BeforeComma
+ConstructorInitializerAllOnOneLineOrOnePerLine: false
+PackConstructorInitializers: Never
+
+CompactNamespaces: false
+Cpp11BracedListStyle: true
+FixNamespaceComments: true
+
+# tiered include grouping with blank lines between buckets (mirrors prettier importOrder).
+# 1: own project headers ("yx/..."), 2: other quoted headers, 3: stdlib/system (<...>).
+IncludeBlocks: Regroup
+IncludeCategories:
+  - Regex: '^"ryx/.*"'
+    Priority: 1
+  - Regex: '^".*"'
+    Priority: 2
+  - Regex: '^<.*>$'
+    Priority: 3
+
+IndentCaseBlocks: false
+IndentCaseLabels: true
+IndentPPDirectives: AfterHash
+
+# keep files tight without destroying intentional paragraph breaks.
+KeepEmptyLinesAtTheStartOfBlocks: false
+MaxEmptyLinesToKeep: 1
+
+NamespaceIndentation: None
+
+ReflowComments: true
+SortIncludes: CaseSensitive
+SortUsingDeclarations: true
+
+# `if (` not `if(`. function calls stay tight.
+SpaceBeforeParens: ControlStatements
+
+SpacesInAngles: Never
+SpacesInContainerLiterals: false
