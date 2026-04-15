@@ -1,0 +1,11 @@
+Checks: >-
+  -*,
+  clang-analyzer-*,
+  bugprone-*,
+  misc-include-cleaner,
+  performance-*,
+  portability-*,
+  -performance-enum-size
+WarningsAsErrors: '*'
+HeaderFilterRegex: '(^|/)(include/ryx|tests)/'
+FormatStyle: file
