@@ -3,6 +3,7 @@
   "configurePresets": [
     {
       "name": "test",
+      "description": "default debug build with standard c++23 exceptions enabled and compile_commands.json exported for clangd",
       "binaryDir": "${sourceDir}/build/test",
       "cacheVariables": {
         "BUILD_TESTING": "ON",
@@ -13,64 +14,72 @@
     },
     {
       "name": "lint",
+      "description": "clang++ build running clang-tidy and cppcheck across include/ryx and tests",
       "inherits": "test",
       "binaryDir": "${sourceDir}/build/lint",
       "cacheVariables": {
-        "CMAKE_CXX_COMPILER": "clang++"
+        "CMAKE_CXX_COMPILER": "clang++",
+        "ENABLE_CLANG_TIDY": "ON",
+        "ENABLE_CPPCHECK": "ON"
+      }
+    },
+    {
+      "name": "no-exceptions",
+      "description": "verifies ryx compiles and passes non-throwing tests under -fno-exceptions -fno-rtti",
+      "inherits": "test",
+      "binaryDir": "${sourceDir}/build/no-exceptions",
+      "cacheVariables": {
+        "DISABLE_EXCEPTIONS": "ON"
       }
     },
     {
       "name": "asan",
-      "inherits": "lint",
+      "description": "clang++ build instrumented with AddressSanitizer (catches leaks, use-after-free, coroutine frame misuse)",
+      "inherits": "test",
       "binaryDir": "${sourceDir}/build/asan",
       "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "clang++",
         "SANITIZER": "address"
       }
     },
     {
       "name": "ubsan",
-      "inherits": "lint",
+      "description": "clang++ build instrumented with UndefinedBehaviorSanitizer (abort-on-ub mode)",
+      "inherits": "test",
       "binaryDir": "${sourceDir}/build/ubsan",
       "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "clang++",
         "SANITIZER": "undefined"
       }
     }
   ],
   "buildPresets": [
-    {
-      "name": "test",
-      "configurePreset": "test"
-    },
-    {
-      "name": "asan",
-      "configurePreset": "asan"
-    },
-    {
-      "name": "ubsan",
-      "configurePreset": "ubsan"
-    }
+    { "name": "test", "configurePreset": "test" },
+    { "name": "lint", "configurePreset": "lint" },
+    { "name": "no-exceptions", "configurePreset": "no-exceptions" },
+    { "name": "asan", "configurePreset": "asan" },
+    { "name": "ubsan", "configurePreset": "ubsan" }
   ],
   "testPresets": [
     {
       "name": "test",
       "configurePreset": "test",
-      "output": {
-        "outputOnFailure": true
-      }
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "no-exceptions",
+      "configurePreset": "no-exceptions",
+      "output": { "outputOnFailure": true }
     },
     {
       "name": "asan",
       "configurePreset": "asan",
-      "output": {
-        "outputOnFailure": true
-      }
+      "output": { "outputOnFailure": true }
     },
     {
       "name": "ubsan",
       "configurePreset": "ubsan",
-      "output": {
-        "outputOnFailure": true
-      }
+      "output": { "outputOnFailure": true }
     }
   ]
 }
