@@ -1,11 +1,77 @@
-Checks: >-
-  -*,
-  clang-analyzer-*,
-  bugprone-*,
-  misc-include-cleaner,
-  performance-*,
-  portability-*,
-  -performance-enum-size
+# -*                                    : disable all default checks first so only explicit groups run.
+# clang-analyzer-*                      : deep path-sensitive static analysis (null derefs, leaks, dead stores, logic bugs).
+# bugprone-*                            : common c++ footguns (use-after-move, dangling handles, signed/unsigned bugs, slicing).
+# -bugprone-easily-swappable-parameters : disabled, flags adjacent parameters of the same type (noisy in generic/template apis).
+# cppcoreguidelines-*                   : c++ core guidelines enforcement (forbids reinterpret_cast, const_cast, c-arrays, raw owning pointers).
+# -cppcoreguidelines-avoid-magic-numbers: disabled, flags numeric literals like status codes (400, 404, 8000) in tests and examples.
+# misc-const-correctness                : enforces const on local variables and pointers that are never mutated.
+# misc-include-cleaner                  : flags unused #includes and symbols used without directly #including their declaring header.
+# misc-unused-parameters                : catches dead function parameters (forces omitting parameter names or [[maybe_unused]]).
+# modernize-*                           : enforces idiomatic modern c++23 (nullptr, override, using aliases, range-for, std::to_underlying).
+# -modernize-use-trailing-return-type   : disabled, keeps standard `auto fn() -> T` or `T fn()` optional rather than forcing `auto` everywhere.
+# performance-*                         : catches unnecessary copies, missing std::move, pass-by-value of heavy types, inefficient string ops.
+# -performance-enum-size                : disabled, avoids forcing underlying types on enums where natural int layout is fine.
+# portability-*                         : flags platform-dependent assumptions (non-portable bitfields, simd/os-specific types).
+# readability-*                         : enforces clear control flow, explicit casts, brace usage, and naming conventions.
+# -readability-identifier-length        : disabled, allows concise, idiomatic names like `fn`, `it`, `id`, `e`, `v` in lambdas and templates.
+# -readability-magic-numbers            : disabled, duplicate of cppcoreguidelines-avoid-magic-numbers.
+Checks: "-*,clang-analyzer-*,bugprone-*,-bugprone-easily-swappable-parameters,cppcoreguidelines-*,-cppcoreguidelines-avoid-magic-numbers,misc-const-correctness,misc-include-cleaner,misc-unused-parameters,modernize-*,-modernize-use-trailing-return-type,performance-*,-performance-enum-size,portability-*,readability-*,-readability-identifier-length,-readability-magic-numbers"
+
+# fail the build on ANY lint violation.
 WarningsAsErrors: '*'
+
+# inspect all library headers in include/ryx/ and test sources in tests/, ignoring third-party/system headers.
 HeaderFilterRegex: '(^|/)(include/ryx|tests)/'
+
+# delegate code formatting checks to .clang-format.
 FormatStyle: file
+
+CheckOptions:
+  # cap cognitive complexity per function/template instantiation.
+  - key: readability-function-cognitive-complexity.Threshold
+    value: '10'
+  # do not count macro expansions toward a function's cognitive complexity score.
+  - key: readability-function-cognitive-complexity.IgnoreMacros
+    value: 'true'
+
+  # keep library functions compact.
+  - key: readability-function-size.LineThreshold
+    value: '60'
+  # cap control-flow nesting depth
+  - key: readability-function-size.NestingThreshold
+    value: '3'
+
+  # forbid implicit truthy checks on raw pointers like `if (ptr)` (mirrors eslint strict-boolean-expressions).
+  - key: readability-implicit-bool-conversion.AllowPointerConditions
+    value: 'false'
+  # forbid implicit truthy checks on integers like `if (count)`.
+  - key: readability-implicit-bool-conversion.AllowIntegerConditions
+    value: 'false'
+
+  # enforce snake_case for namespaces (e.g. ryx::detail).
+  - key: readability-identifier-naming.NamespaceCase
+    value: lower_case
+  # enforce CamelCase for classes (e.g. Stage, Chain).
+  - key: readability-identifier-naming.ClassCase
+    value: CamelCase
+  # enforce CamelCase for structs (e.g. Failure, InputError).
+  - key: readability-identifier-naming.StructCase
+    value: CamelCase
+  # exempt stl-style lowercase coroutine handle `ryx::task` from CamelCase struct rule.
+  - key: readability-identifier-naming.StructIgnoredRegexp
+    value: '^task$'
+  # enforce CamelCase for enums (e.g. InputError).
+  - key: readability-identifier-naming.EnumCase
+    value: CamelCase
+  # enforce CamelCase for enum members (or change to lower_case if you prefer InputError::empty).
+  - key: readability-identifier-naming.EnumConstantCase
+    value: lower_case
+  # enforce snake_case for free functions and methods (e.g. and_then, resolve, match).
+  - key: readability-identifier-naming.FunctionCase
+    value: lower_case
+  # enforce snake_case for local variables and parameters.
+  - key: readability-identifier-naming.VariableCase
+    value: lower_case
+  # enforce trailing underscore on private member fields (e.g. cause_, state_).
+  - key: readability-identifier-naming.PrivateMemberSuffix
+    value: _
