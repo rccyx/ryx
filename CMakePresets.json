@@ -3,7 +3,7 @@
   "configurePresets": [
     {
       "name": "test",
-      "description": "default debug build with standard c++23 exceptions enabled and compile_commands.json exported for clangd",
+      "description": "default debug build with c++23 exceptions enabled and compile_commands.json exported for clangd",
       "binaryDir": "${sourceDir}/build/test",
       "cacheVariables": {
         "BUILD_TESTING": "ON",
@@ -25,7 +25,7 @@
     },
     {
       "name": "no-exceptions",
-      "description": "verifies ryx compiles and passes non-throwing tests under -fno-exceptions -fno-rtti",
+      "description": "verifies ryx compiles and passes tests under -fno-exceptions -fno-rtti",
       "inherits": "test",
       "binaryDir": "${sourceDir}/build/no-exceptions",
       "cacheVariables": {
@@ -54,32 +54,64 @@
     }
   ],
   "buildPresets": [
-    { "name": "test", "configurePreset": "test" },
-    { "name": "lint", "configurePreset": "lint" },
-    { "name": "no-exceptions", "configurePreset": "no-exceptions" },
-    { "name": "asan", "configurePreset": "asan" },
-    { "name": "ubsan", "configurePreset": "ubsan" }
+    {
+      "name": "test",
+      "description": "builds the default debug test suite",
+      "configurePreset": "test"
+    },
+    {
+      "name": "lint",
+      "description": "compiles tests through clang-tidy and cppcheck",
+      "configurePreset": "lint"
+    },
+    {
+      "name": "no-exceptions",
+      "description": "builds the test suite with exceptions and rtti disabled",
+      "configurePreset": "no-exceptions"
+    },
+    {
+      "name": "asan",
+      "description": "builds the test suite with AddressSanitizer instrumentation",
+      "configurePreset": "asan"
+    },
+    {
+      "name": "ubsan",
+      "description": "builds the test suite with UndefinedBehaviorSanitizer instrumentation",
+      "configurePreset": "ubsan"
+    }
   ],
   "testPresets": [
     {
       "name": "test",
+      "description": "runs ctest on the default debug build",
       "configurePreset": "test",
-      "output": { "outputOnFailure": true }
+      "output": {
+        "outputOnFailure": true
+      }
     },
     {
       "name": "no-exceptions",
+      "description": "runs ctest on the -fno-exceptions -fno-rtti build",
       "configurePreset": "no-exceptions",
-      "output": { "outputOnFailure": true }
+      "output": {
+        "outputOnFailure": true
+      }
     },
     {
       "name": "asan",
+      "description": "runs ctest under AddressSanitizer",
       "configurePreset": "asan",
-      "output": { "outputOnFailure": true }
+      "output": {
+        "outputOnFailure": true
+      }
     },
     {
       "name": "ubsan",
+      "description": "runs ctest under UndefinedBehaviorSanitizer",
       "configurePreset": "ubsan",
-      "output": { "outputOnFailure": true }
+      "output": {
+        "outputOnFailure": true
+      }
     }
   ]
 }
