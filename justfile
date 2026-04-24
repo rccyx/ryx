@@ -1,0 +1,48 @@
+set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
+
+alias f := format
+alias fc := format-check
+alias l := lint
+alias b := build
+alias t := test
+alias s := sanitizers
+alias nx := no-exceptions
+alias c := clean
+
+cpp_sources := "find include tests -type f \\( -name '*.cpp' -o -name '*.hpp' \\) -print0"
+
+# symlink compile_commands.json to repo root for clangd lsp. Run this once upon setup.
+@ln:
+	cmake --preset test
+	ln -sfn build/test/compile_commands.json compile_commands.json
+
+@format:
+	{{cpp_sources}} | xargs -0 -r clang-format -i
+
+@format-check:
+	{{cpp_sources}} | xargs -0 -r clang-format --dry-run --Werror
+
+@build: ln
+	cmake --build --preset test
+
+@test: build
+	ctest --preset test
+
+# verify ryx compiles and passes all non-throwing tests with -fno-exceptions -fno-rtti.
+@no-exceptions:
+	cmake --preset no-exceptions
+	cmake --build --preset no-exceptions
+	ctest --preset no-exceptions
+
+@lint: format-check
+	python3 lint/check.py
+	cmake --preset lint
+	run-clang-tidy -p build/lint -j 2 -quiet
+	mapfile -d '' -t headers < <(find include tests -type f -name '*.hpp' -print0); clang-tidy --checks='-*,misc-include-cleaner' "${headers[@]}" -- -x c++ -std=c++23 -Iinclude
+	cppcheck --project=build/lint/compile_commands.json --enable=warning,style,performance,portability --error-exitcode=1 --inline-suppr --suppress=missingIncludeSystem --suppress=unmatchedSuppression --std=c++23
+
+@sanitizers:
+	for preset in asan ubsan; do cmake --preset "$preset" && cmake --build --preset "$preset" && ctest --preset "$preset" || exit; done
+
+@clean:
+	cmake -E rm -rf build compile_commands.json
