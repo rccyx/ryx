@@ -1,0 +1,29 @@
+#ifndef RYX_RYX_HPP
+#define RYX_RYX_HPP
+
+#include "ryx/detail/chain.hpp"
+#include "ryx/detail/dispatch.hpp"
+#include "ryx/detail/stage.hpp"
+#include "ryx/failure.hpp" // IWYU pragma: export
+#include "ryx/task.hpp"    // IWYU pragma: export
+
+#include <type_traits>
+#include <utility>
+
+namespace ryx {
+
+template <FixedString Tag, class Fn> [[nodiscard]] auto step(Fn&& fn)
+{
+  using Operation = detail::Tagged<Tag, std::decay_t<Fn>, detail::Slot<void>>;
+  using Pipeline = detail::Stage<detail::Start, Operation>;
+  return detail::Chain(Pipeline{.previous = {}, .operation = {std::forward<Fn>(fn)}});
+}
+
+template <FixedString Tag, class Fn> [[nodiscard]] auto on(Fn&& fn)
+{
+  return detail::Arm<Tag, std::decay_t<Fn>>{std::forward<Fn>(fn)};
+}
+
+} // namespace ryx
+
+#endif // RYX_RYX_HPP

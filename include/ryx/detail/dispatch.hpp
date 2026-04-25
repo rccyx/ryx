@@ -1,0 +1,104 @@
+#ifndef RYX_DETAIL_DISPATCH_HPP
+#define RYX_DETAIL_DISPATCH_HPP
+
+#include "ryx/failure.hpp"
+
+#include <cstddef>
+#include <expected>
+#include <functional>
+#include <string_view>
+#include <type_traits>
+#include <variant>
+
+namespace ryx::detail {
+
+struct Unit
+{
+};
+
+inline constexpr Unit UNIT{};
+
+template <class T> using Slot = std::conditional_t<std::is_void_v<T>, const Unit, T>;
+
+template <class Fn, class Value> decltype(auto) _invoke(Fn& fn, Value& value)
+{
+  if constexpr (std::is_same_v<Value, const Unit>) {
+    static_assert(std::is_invocable_v<Fn&>, "ryx callback after void takes no arguments");
+    return std::invoke(fn);
+  }
+  else {
+    static_assert(std::is_invocable_v<Fn&, Value&>, "ryx callback must accept the previous value");
+    return std::invoke(fn, value);
+  }
+}
+
+template <class T, class E> Slot<T>& _value(std::expected<T, E>& outcome)
+{
+  if constexpr (std::is_void_v<T>) {
+    return UNIT;
+  }
+  else {
+    return *outcome;
+  }
+}
+
+template <class Entry, class... Entries>
+inline constexpr std::size_t TAG_COUNT =
+    (std::size_t{0} + ... + (Entry::tag() == Entries::tag() ? 1U : 0U));
+
+template <class... Entries> struct Tags
+{
+  static constexpr bool UNIQUE = ((TAG_COUNT<Entries, Entries...> == 1) && ...);
+
+  template <class T> using Outcome = std::expected<T, std::variant<Entries...>>;
+
+  template <class... Arms>
+  static constexpr bool COVERS =
+      ((TAG_COUNT<Entries, Arms...> == 1) && ...) && ((TAG_COUNT<Arms, Entries...> == 1) && ...);
+};
+
+template <class... Left, class... Right>
+auto _join(Tags<Left...>, Tags<Right...>) -> Tags<Left..., Right...>
+{
+  return {};
+}
+
+template <FixedString Tag, class Fn> struct Arm
+{
+  Fn fn;
+
+  static constexpr std::string_view tag() noexcept
+  {
+    return Tag.view();
+  }
+
+  template <class E> decltype(auto) operator()(Failure<Tag, E>& failure)
+  {
+    static_assert(std::is_invocable_v<Fn&, Failure<Tag, E>&>,
+                  "ryx error handler must accept its tagged failure type");
+    return std::invoke(fn, failure);
+  }
+};
+
+template <class... Arms> struct Dispatch : Arms...
+{
+  using Arms::operator()...;
+};
+
+template <class... Arms> Dispatch(Arms...) -> Dispatch<Arms...>;
+
+template <class Success, class Error> struct Terminal
+{
+  Success success;
+  Error error;
+};
+
+template <class Success, class Error> struct Route
+{
+  Success success;
+  Error& error;
+};
+
+} // namespace ryx::detail
+
+#endif // RYX_DETAIL_DISPATCH_HPP

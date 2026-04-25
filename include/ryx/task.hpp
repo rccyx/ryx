@@ -1,0 +1,166 @@
+#ifndef RYX_TASK_HPP
+#define RYX_TASK_HPP
+
+#include <cassert>
+#include <coroutine>
+#include <exception>
+#include <optional>
+#include <utility>
+
+namespace ryx {
+
+namespace detail {
+
+template <class T> struct TaskReturn
+{
+  std::optional<T> value;
+
+  template <class U> void return_value(U&& output)
+  {
+    value.emplace(std::forward<U>(output));
+  }
+
+  T take()
+  {
+    assert(value.has_value());
+    return std::move(*value);
+  }
+};
+
+template <> struct TaskReturn<void>
+{
+  void return_void() noexcept {}
+  void take() const noexcept {}
+};
+
+struct TaskFinal
+{
+  bool await_ready() const noexcept
+  {
+    return false;
+  }
+
+  template <class Promise>
+  std::coroutine_handle<> await_suspend(std::coroutine_handle<Promise> frame) const noexcept
+  {
+    return frame.promise().continuation;
+  }
+
+  void await_resume() const noexcept {}
+};
+
+} // namespace detail
+
+template <class T> class [[nodiscard]] task
+{
+public:
+  struct promise_type;
+  using Handle = std::coroutine_handle<promise_type>;
+
+  struct promise_type : detail::TaskReturn<T>
+  {
+    std::coroutine_handle<> continuation = std::noop_coroutine();
+    // keep the promise layout identical across translation units
+    std::exception_ptr exception;
+
+    task get_return_object() noexcept
+    {
+      return task(Handle::from_promise(*this));
+    }
+    std::suspend_always initial_suspend() const noexcept
+    {
+      return {};
+    }
+    detail::TaskFinal final_suspend() const noexcept
+    {
+      return {};
+    }
+
+    void unhandled_exception() noexcept
+    {
+      exception = std::current_exception();
+    }
+  };
+
+private:
+  class Awaiter
+  {
+  private:
+    Handle _frame;
+
+  public:
+    explicit Awaiter(Handle frame) noexcept
+        : _frame(frame)
+    {
+    }
+    Awaiter(const Awaiter&) = delete;
+    Awaiter& operator=(const Awaiter&) = delete;
+    ~Awaiter()
+    {
+      _frame.destroy();
+    }
+
+    bool await_ready() const noexcept
+    {
+      return false;
+    }
+
+    Handle await_suspend(std::coroutine_handle<> parent) noexcept
+    {
+      _frame.promise().continuation = parent;
+      return _frame;
+    }
+
+    T await_resume()
+    {
+      auto& promise = _frame.promise();
+      if (promise.exception) {
+        std::rethrow_exception(promise.exception);
+      }
+      return promise.take();
+    }
+  };
+
+  Handle _frame;
+
+  explicit task(Handle frame) noexcept
+      : _frame(frame)
+  {
+  }
+
+public:
+  task(task&& other) noexcept
+      : _frame(std::exchange(other._frame, {}))
+  {
+  }
+
+  task& operator=(task&& other) noexcept
+  {
+    if (this != &other) {
+      if (_frame) {
+        _frame.destroy();
+      }
+      _frame = std::exchange(other._frame, {});
+    }
+    return *this;
+  }
+
+  ~task()
+  {
+    if (_frame) {
+      _frame.destroy();
+    }
+  }
+
+  auto operator co_await() && noexcept
+  {
+    if (!_frame) {
+      std::terminate();
+    }
+    return Awaiter(std::exchange(_frame, {}));
+  }
+};
+
+} // namespace ryx
+
+#endif // RYX_TASK_HPP
