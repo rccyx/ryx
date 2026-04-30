@@ -1,7 +1,7 @@
 BasedOnStyle: LLVM
 
 Language: Cpp
-Standard: c++23
+Standard: Latest
 
 # hard wrap target for readable diffs (prettier: printWidth).
 ColumnLimit: 83
