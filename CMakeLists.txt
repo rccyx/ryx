@@ -53,8 +53,8 @@ if(PROJECT_IS_TOP_LEVEL)
     find_program(CPPCHECK_EXE NAMES cppcheck REQUIRED)
     set(CMAKE_CXX_CPPCHECK
       "${CPPCHECK_EXE}"
-      # enable warning, style, performance, and portability bug detectors.
-      "--enable=warning,style,performance,portability"
+      # clang-tidy owns style checks.
+      "--enable=warning,performance,portability"
       # parse source files using c++23 syntax rules.
       "--std=c++23"
       # return exit code 1 if any issue is found so the build fails.
