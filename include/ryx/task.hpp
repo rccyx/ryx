@@ -35,13 +35,14 @@ template <> struct TaskReturn<void>
 
 struct TaskFinal
 {
-  bool await_ready() const noexcept
+  [[nodiscard]] bool await_ready() const noexcept
   {
     return false;
   }
 
   template <class Promise>
-  std::coroutine_handle<> await_suspend(std::coroutine_handle<Promise> frame) const noexcept
+  [[nodiscard]] std::coroutine_handle<>
+  await_suspend(std::coroutine_handle<Promise> frame) const noexcept
   {
     return frame.promise().continuation;
   }
@@ -67,11 +68,11 @@ public:
     {
       return task(Handle::from_promise(*this));
     }
-    std::suspend_always initial_suspend() const noexcept
+    [[nodiscard]] std::suspend_always initial_suspend() const noexcept
     {
       return {};
     }
-    detail::TaskFinal final_suspend() const noexcept
+    [[nodiscard]] detail::TaskFinal final_suspend() const noexcept
     {
       return {};
     }
@@ -100,7 +101,7 @@ private:
       _frame.destroy();
     }
 
-    bool await_ready() const noexcept
+    [[nodiscard]] bool await_ready() const noexcept
     {
       return false;
     }
