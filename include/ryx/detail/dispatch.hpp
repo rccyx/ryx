@@ -18,16 +18,19 @@ struct Unit
 
 inline constexpr Unit UNIT{};
 
-template <class T> using Slot = std::conditional_t<std::is_void_v<T>, const Unit, T>;
+template <class T>
+using Slot = std::conditional_t<std::is_void_v<T>, const Unit, T>;
 
 template <class Fn, class Value> decltype(auto) _invoke(Fn& fn, Value& value)
 {
   if constexpr (std::is_same_v<Value, const Unit>) {
-    static_assert(std::is_invocable_v<Fn&>, "ryx callback after void takes no arguments");
+    static_assert(std::is_invocable_v<Fn&>,
+                  "ryx callback after void takes no arguments");
     return std::invoke(fn);
   }
   else {
-    static_assert(std::is_invocable_v<Fn&, Value&>, "ryx callback must accept the previous value");
+    static_assert(std::is_invocable_v<Fn&, Value&>,
+                  "ryx callback must accept the previous value");
     return std::invoke(fn, value);
   }
 }
@@ -53,15 +56,12 @@ template <class... Entries> struct Tags
   template <class T> using Outcome = std::expected<T, std::variant<Entries...>>;
 
   template <class... Arms>
-  static constexpr bool COVERS =
-      ((TAG_COUNT<Entries, Arms...> == 1) && ...) && ((TAG_COUNT<Arms, Entries...> == 1) && ...);
+  static constexpr bool COVERS = ((TAG_COUNT<Entries, Arms...> == 1) && ...) &&
+                                 ((TAG_COUNT<Arms, Entries...> == 1) && ...);
 };
 
 template <class... Left, class... Right>
-auto _join(Tags<Left...>, Tags<Right...>) -> Tags<Left..., Right...>
-{
-  return {};
-}
+auto _join(Tags<Left...>, Tags<Right...>) -> Tags<Left..., Right...>;
 
 template <FixedString Tag, class Fn> struct Arm
 {
