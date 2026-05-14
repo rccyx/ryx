@@ -36,7 +36,8 @@ struct Start
     return route.success(UNIT);
   }
 
-  template <class R, class Pass, class Error> task<R> async(Route<Pass, Error> route)
+  template <class R, class Pass, class Error>
+  task<R> async(Route<Pass, Error> route)
   {
     return route.success(UNIT);
   }
@@ -53,7 +54,8 @@ template <FixedString Tag, class Fn, class Input> struct Tagged
 
   Fn fn;
 
-  template <class R, class Pass, class Error> R sync(Input& input, Route<Pass, Error> route)
+  template <class R, class Pass, class Error>
+  R sync(Input& input, Route<Pass, Error> route)
   {
     auto outcome = _invoke(fn, input);
     if (!outcome) {
@@ -63,7 +65,8 @@ template <FixedString Tag, class Fn, class Input> struct Tagged
     return route.success(_value(outcome));
   }
 
-  template <class R, class Pass, class Error> task<R> async(Input& input, Route<Pass, Error> route)
+  template <class R, class Pass, class Error>
+  task<R> async(Input& input, Route<Pass, Error> route)
   {
     if constexpr (ASYNC) {
       auto outcome = co_await _invoke(fn, input);
@@ -101,13 +104,15 @@ template <class Fn, class Input> struct Nested
 
   Fn fn;
 
-  template <class R, class Pass, class Error> R sync(Input& input, Route<Pass, Error> route)
+  template <class R, class Pass, class Error>
+  R sync(Input& input, Route<Pass, Error> route)
   {
     auto child = _invoke(fn, input);
     return child.template execute_sync<R>(std::move(route));
   }
 
-  template <class R, class Pass, class Error> task<R> async(Input& input, Route<Pass, Error> route)
+  template <class R, class Pass, class Error>
+  task<R> async(Input& input, Route<Pass, Error> route)
   {
     auto child = _invoke(fn, input);
     co_return co_await child.template execute_async<R>(std::move(route));
@@ -118,7 +123,8 @@ template <class Previous, class Operation> struct Stage
 {
   using Input = typename Previous::Value;
   using Value = typename Operation::Value;
-  using Failures = decltype(_join(typename Previous::Failures{}, typename Operation::Failures{}));
+  using Failures = decltype(_join(typename Previous::Failures{},
+                                  typename Operation::Failures{}));
   static constexpr bool ASYNC = Previous::ASYNC || Operation::ASYNC;
   static_assert(Failures::UNIQUE, "ryx requires unique tags across the chain");
 
@@ -134,7 +140,8 @@ template <class Previous, class Operation> struct Stage
     return previous.template sync<R>(Route{next, route.error});
   }
 
-  template <class R, class Pass, class Error> task<R> async(Route<Pass, Error> route)
+  template <class R, class Pass, class Error>
+  task<R> async(Route<Pass, Error> route)
   {
     auto next = [&](Input& input) {
       return operation.template async<R>(input, std::move(route));
