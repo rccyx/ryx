@@ -113,17 +113,17 @@ public:
 
   template <class Ok, class... Arms> auto match(Ok ok, Arms... arms) &&
   {
-    constexpr bool covered = Failures::template COVERS<Arms...>;
-    static_assert(covered, "ryx match requires exactly one on arm per tag");
-    if constexpr (covered) {
+    constexpr bool COVERED = Failures::template COVERS<Arms...>;
+    static_assert(COVERED, "ryx match requires exactly one on arm per tag");
+    if constexpr (COVERED) {
       using Handlers = Dispatch<Arms...>;
       using Output = decltype(_match_output<Value, Ok, Handlers>(Failures{}));
 
       auto success = [fn = std::move(ok)](Value& value) mutable -> decltype(auto) {
         return _invoke(fn, value);
       };
-      auto error = [dispatch =
-                        Handlers{std::move(arms)...}](auto& failure) mutable -> decltype(auto) {
+      auto error = [dispatch = Handlers{std::move(arms)...}](
+                       auto& failure) mutable -> decltype(auto) {
         return dispatch(failure);
       };
       return _finish<typename Output::Value, Output::ASYNC>(
@@ -131,23 +131,27 @@ public:
     }
   }
 
-  template <class R, class Pass, class Error> R execute_sync(Route<Pass, Error> route)
+  template <class R, class Pass, class Error>
+  R execute_sync(Route<Pass, Error> route)
   {
     auto error = _attach_ctx(route.error);
     return _pipeline.template sync<R>(Route{std::move(route.success), error});
   }
 
-  template <class R, class Pass, class Error> task<R> execute_async(Route<Pass, Error> route)
+  template <class R, class Pass, class Error>
+  task<R> execute_async(Route<Pass, Error> route)
   {
     auto error = _attach_ctx(route.error);
-    co_return co_await _pipeline.template async<R>(Route{std::move(route.success), error});
+    co_return co_await _pipeline.template async<R>(
+        Route{std::move(route.success), error});
   }
 
 private:
   template <class Operation> auto _append(Operation operation)
   {
     using Next = Stage<Pipeline, Operation>;
-    return Chain<Next>(Next{std::move(_pipeline), std::move(operation)}, std::move(_ctx));
+    return Chain<Next>(Next{std::move(_pipeline), std::move(operation)},
+                       std::move(_ctx));
   }
 
   template <class Error> auto _attach_ctx(Error& error)
