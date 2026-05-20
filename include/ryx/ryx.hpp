@@ -16,7 +16,8 @@ template <FixedString Tag, class Fn> [[nodiscard]] auto step(Fn&& fn)
 {
   using Operation = detail::Tagged<Tag, std::decay_t<Fn>, detail::Slot<void>>;
   using Pipeline = detail::Stage<detail::Start, Operation>;
-  return detail::Chain(Pipeline{.previous = {}, .operation = {std::forward<Fn>(fn)}});
+  return detail::Chain(
+      Pipeline{.previous = {}, .operation = {std::forward<Fn>(fn)}});
 }
 
 template <FixedString Tag, class Fn> [[nodiscard]] auto on(Fn&& fn)
