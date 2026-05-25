@@ -6,7 +6,8 @@
 #include <source_location>
 #include <variant>
 
-inline void check(bool condition, std::source_location where = std::source_location::current())
+inline void check(bool condition,
+                  std::source_location where = std::source_location::current())
 {
   if (!condition) {
     std::fprintf(stderr, "%s:%u: check failed\n", where.file_name(),
@@ -16,8 +17,9 @@ inline void check(bool condition, std::source_location where = std::source_locat
 }
 
 template <class T, class... Options>
-const T& check_alternative(const std::variant<Options...>& value,
-                           std::source_location where = std::source_location::current())
+const T&
+check_alternative(const std::variant<Options...>& value,
+                  std::source_location where = std::source_location::current())
 {
   const auto* alternative = std::get_if<T>(&value);
   check(alternative != nullptr, where);
