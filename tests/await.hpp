@@ -14,11 +14,11 @@ public:
     {
       return Run(Handle::from_promise(*this));
     }
-    std::suspend_never initial_suspend() const noexcept
+    [[nodiscard]] std::suspend_never initial_suspend() const noexcept
     {
       return {};
     }
-    std::suspend_always final_suspend() const noexcept
+    [[nodiscard]] std::suspend_always final_suspend() const noexcept
     {
       return {};
     }
@@ -46,7 +46,7 @@ public:
     _frame.destroy();
   }
 
-  bool done() const noexcept
+  [[nodiscard]] bool done() const noexcept
   {
     return _frame.done();
   }
@@ -62,7 +62,7 @@ struct Event
     {
       event.waiting = {};
     }
-    bool await_ready() const noexcept
+    [[nodiscard]] bool await_ready() const noexcept
     {
       return false;
     }
