@@ -1,6 +1,7 @@
+#include "ryx/ryx.hpp"
+
 #include "await.hpp"
 #include "check.hpp"
-#include "ryx/ryx.hpp"
 
 #include <cstdlib>
 #include <exception>
@@ -40,13 +41,15 @@ void _destroying_suspended_terminal_releases_values_and_unregisters_waiter()
 {
   Event event;
   std::weak_ptr<int> retained;
-  auto pending = ryx::step<"OpenFailed">([&] {
-                   auto value = std::make_shared<int>(42);
-                   retained = value;
-                   return std::expected<std::shared_ptr<int>, bool>(std::move(value));
-                 })
-                     .match([&](const auto& value) { return _read_after_signal(event, value); },
-                            ryx::on<"OpenFailed">([](auto&) { check(false); }));
+  auto pending =
+      ryx::step<"OpenFailed">([&] {
+        auto value = std::make_shared<int>(42);
+        retained = value;
+        return std::expected<std::shared_ptr<int>, bool>(std::move(value));
+      })
+          .match(
+              [&](const auto& value) { return _read_after_signal(event, value); },
+              ryx::on<"OpenFailed">([](auto&) { check(false); }));
 
   check(retained.expired());
   check(!event.waiting);
@@ -96,7 +99,9 @@ void _terminate_from_match()
 {
   ryx::step<"ReadFailed">([]() -> std::expected<void, std::errc> {
     return std::unexpected(std::errc::io_error);
-  }).match([] { check(false); }, ryx::on<"ReadFailed">([](auto&) { std::terminate(); }));
+  }).match([] { check(false); }, ryx::on<"ReadFailed">([](auto&) {
+             std::terminate();
+           }));
 }
 
 void _await_consumed_task()
