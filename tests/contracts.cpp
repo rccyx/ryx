@@ -1,5 +1,6 @@
-#include "check.hpp"
 #include "ryx/ryx.hpp"
+
+#include "check.hpp"
 
 #include <charconv>
 #include <concepts>
@@ -46,7 +47,8 @@ auto _decode(const std::string& text)
 {
   return ryx::step<"DecodeFailed">([&text]() -> std::expected<int, std::errc> {
            int port = 0;
-           const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), port);
+           const auto [end, error] =
+               std::from_chars(text.data(), text.data() + text.size(), port);
            if (error != std::errc{}) {
              return std::unexpected(error);
            }
@@ -62,6 +64,22 @@ auto _decode(const std::string& text)
         return port;
       })
       .ctx("decoding");
+}
+
+std::expected<std::string, std::errc> _read_port_text(std::string_view input)
+{
+  if (input.empty()) {
+    return std::unexpected(std::errc::no_message);
+  }
+  return std::string(input);
+}
+
+std::expected<int, std::errc> _check_bind(int port)
+{
+  if (port == 22) {
+    return std::unexpected(std::errc::permission_denied);
+  }
+  return port;
 }
 
 void _routes_each_failure_and_keeps_exact_types()
@@ -95,23 +113,15 @@ void _routes_each_failure_and_keeps_exact_types()
 
   for (const auto& entry : cases) {
     std::vector<Observation> observed;
-    const auto report = [&]<ryx::FixedString Tag>(const ryx::Failure<Tag, std::errc>& error) {
-      static_assert(std::same_as<decltype(error.cause), std::errc>);
-      observed.push_back({.tag = error.tag(), .cause = error.cause, .ctx = error.ctx});
-    };
-    ryx::step<"InputMissing">([&]() -> std::expected<std::string, std::errc> {
-      if (entry.input.empty()) {
-        return std::unexpected(std::errc::no_message);
-      }
-      return std::string(entry.input);
-    })
+    const auto report =
+        [&]<ryx::FixedString Tag>(const ryx::Failure<Tag, std::errc>& error) {
+          static_assert(std::same_as<decltype(error.cause), std::errc>);
+          observed.push_back(
+              {.tag = error.tag(), .cause = error.cause, .ctx = error.ctx});
+        };
+    ryx::step<"InputMissing">([&] { return _read_port_text(entry.input); })
         .and_then(_decode)
-        .and_then<"BindFailed">([](int port) -> std::expected<int, std::errc> {
-          if (port == 22) {
-            return std::unexpected(std::errc::permission_denied);
-          }
-          return port;
-        })
+        .and_then<"BindFailed">(_check_bind)
         .ctx("config")
         .ctx("port")
         .match(
@@ -128,50 +138,58 @@ void _routes_each_failure_and_keeps_exact_types()
 
 auto _connect(ServiceError error)
 {
-  return ryx::step<"ConnectFailed">(
-             [error = std::move(error)]() mutable -> std::expected<void, ServiceError> {
-               return std::unexpected(std::move(error));
-             })
+  return ryx::step<"ConnectFailed">([error = std::move(error)]() mutable
+                                        -> std::expected<void, ServiceError> {
+           return std::unexpected(std::move(error));
+         })
       .ctx("connecting");
 }
 
 auto _open_database(ServiceError error)
 {
-  return ryx::step<"DatabaseLookupFailed">([] { return std::expected<void, std::errc>{}; })
-      .and_then([error = std::move(error)]() mutable { return _connect(std::move(error)); })
+  return ryx::step<"DatabaseLookupFailed">(
+             [] { return std::expected<void, std::errc>{}; })
+      .and_then([error = std::move(error)]() mutable {
+        return _connect(std::move(error));
+      })
       .ctx("opening the database");
 }
 
 void _preserves_five_typed_causes_through_nested_steps()
 {
   auto network = std::make_unique<NetworkError>(
-      NetworkError{.code = std::errc::connection_refused, .host = "db.example.com", .port = 5432});
+      NetworkError{.code = std::errc::connection_refused,
+                   .host = "db.example.com",
+                   .port = 5432});
   const auto* original_network = network.get();
   auto error = ServiceError{
       .message = "service unavailable",
-      .cause = {
-                .message = "configuration unavailable",
+      .cause = {.message = "configuration unavailable",
                 .cause = {.message = "database unavailable",
-                    .cause = {.message = "query could not run", .cause = std::move(network)}}}
+                          .cause = {.message = "query could not run",
+                                    .cause = std::move(network)}}}
   };
 
-  const auto outcome =
-      ryx::step<"ReadSettingsFailed">([] { return std::expected<void, std::errc>{}; })
-          .and_then(
-              [error = std::move(error)]() mutable { return _open_database(std::move(error)); })
-          .ctx("starting the service")
-          .resolve();
+  const auto outcome = ryx::step<"ReadSettingsFailed">(
+                           [] { return std::expected<void, std::errc>{}; })
+                           .and_then([error = std::move(error)]() mutable {
+                             return _open_database(std::move(error));
+                           })
+                           .ctx("starting the service")
+                           .resolve();
 
   using ConnectFailure = ryx::Failure<"ConnectFailed", ServiceError>;
   using Outcome =
       std::expected<void,
                     std::variant<ryx::Failure<"ReadSettingsFailed", std::errc>,
-                                 ryx::Failure<"DatabaseLookupFailed", std::errc>, ConnectFailure>>;
+                                 ryx::Failure<"DatabaseLookupFailed", std::errc>,
+                                 ConnectFailure>>;
   static_assert(std::same_as<decltype(outcome), const Outcome>);
   check(!outcome);
   const auto& failure = check_alternative<ConnectFailure>(outcome.error());
-  check(failure.ctx ==
-        std::vector<std::string>{"starting the service", "opening the database", "connecting"});
+  check(failure.ctx == std::vector<std::string>{"starting the service",
+                                                "opening the database",
+                                                "connecting"});
 
   const auto& service = failure.cause;
   const auto& settings = service.cause;
