@@ -20,18 +20,22 @@ int main()
   };
 
 #if defined(MISSING_ARM)
-  return ryx::step<"First">(stage).and_then<"Second">(next).match(success, ryx::on<"First">(fail));
+  return ryx::step<"First">(stage).and_then<"Second">(next).match(
+      success, ryx::on<"First">(fail));
 #elif defined(UNKNOWN_ARM)
   return ryx::step<"First">(stage).match(success, ryx::on<"Other">(fail));
 #elif defined(DUPLICATE_ARM)
-  return ryx::step<"First">(stage).match(success, ryx::on<"First">(fail), ryx::on<"First">(fail));
+  return ryx::step<"First">(stage).match(success, ryx::on<"First">(fail),
+                                         ryx::on<"First">(fail));
 #elif defined(DUPLICATE_TAG)
   return ryx::step<"First">(stage).and_then<"First">(next).resolve().value_or(0);
 #elif defined(WRONG_RETURN)
-  return ryx::step<"First">(stage).match(success, ryx::on<"First">([](auto&) { return false; }));
+  return ryx::step<"First">(stage).match(
+      success, ryx::on<"First">([](auto&) { return false; }));
 #elif defined(WRONG_ASYNC_RETURN)
   auto pending = ryx::step<"First">(stage).match(
-      success, ryx::on<"First">([](auto&) -> ryx::task<bool> { co_return false; }));
+      success,
+      ryx::on<"First">([](auto&) -> ryx::task<bool> { co_return false; }));
   (void)pending;
 #elif defined(MISSING_CHILD_ARM)
   return ryx::step<"First">(stage)
@@ -54,6 +58,7 @@ int main()
   return ryx::step<"First">(stage).and_then<"Second">(stage).resolve().value_or(0);
 #elif defined(WRONG_ERROR_TYPE)
   return ryx::step<"First">(stage).match(
-      success, ryx::on<"First">([](const ryx::Failure<"First", int>&) { return 0; }));
+      success,
+      ryx::on<"First">([](const ryx::Failure<"First", int>&) { return 0; }));
 #endif
 }
