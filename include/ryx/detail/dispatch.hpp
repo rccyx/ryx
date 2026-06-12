@@ -51,17 +51,21 @@ inline constexpr std::size_t TAG_COUNT =
 
 template <class... Entries> struct Tags
 {
-  static constexpr bool UNIQUE = ((TAG_COUNT<Entries, Entries...> == 1) && ...);
-
   template <class T> using Outcome = std::expected<T, std::variant<Entries...>>;
 
   template <class... Arms>
-  static constexpr bool COVERS = ((TAG_COUNT<Entries, Arms...> == 1) && ...) &&
-                                 ((TAG_COUNT<Arms, Entries...> == 1) && ...);
-};
+  static constexpr bool COVERS = sizeof...(Entries) == sizeof...(Arms) &&
+                                 ((TAG_COUNT<Entries, Arms...> == 1) && ...);
 
-template <class... Left, class... Right>
-auto _join(Tags<Left...>, Tags<Right...>) -> Tags<Left..., Right...>;
+  template <class... Incoming>
+  static auto append([[maybe_unused]] Tags<Incoming...> incoming)
+  {
+    // both tag lists were checked as their chains were built
+    static_assert(((TAG_COUNT<Incoming, Entries...> == 0) && ...),
+                  "ryx requires unique tags across the chain");
+    return Tags<Entries..., Incoming...>{};
+  }
+};
 
 template <FixedString Tag, class Fn> struct Arm
 {
