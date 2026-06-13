@@ -123,10 +123,9 @@ template <class Previous, class Operation> struct Stage
 {
   using Input = typename Previous::Value;
   using Value = typename Operation::Value;
-  using Failures = decltype(_join(typename Previous::Failures{},
-                                  typename Operation::Failures{}));
+  using Failures =
+      decltype(Previous::Failures::append(typename Operation::Failures{}));
   static constexpr bool ASYNC = Previous::ASYNC || Operation::ASYNC;
-  static_assert(Failures::UNIQUE, "ryx requires unique tags across the chain");
 
   Previous previous;
   Operation operation;
