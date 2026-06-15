@@ -25,8 +25,8 @@ int main()
 #elif defined(UNKNOWN_ARM)
   return ryx::step<"First">(stage).match(success, ryx::on<"Other">(fail));
 #elif defined(DUPLICATE_ARM)
-  return ryx::step<"First">(stage).match(success, ryx::on<"First">(fail),
-                                         ryx::on<"First">(fail));
+  return ryx::step<"First">(stage).and_then<"Second">(next).match(
+      success, ryx::on<"First">(fail), ryx::on<"First">(fail));
 #elif defined(DUPLICATE_TAG)
   return ryx::step<"First">(stage).and_then<"First">(next).resolve().value_or(0);
 #elif defined(WRONG_RETURN)
