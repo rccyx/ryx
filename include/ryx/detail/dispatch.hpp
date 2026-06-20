@@ -2,9 +2,9 @@
 #define RYX_DETAIL_DISPATCH_HPP
 
 #include "ryx/failure.hpp"
+#include "ryx/result.hpp"
 
 #include <cstddef>
-#include <expected>
 #include <functional>
 #include <string_view>
 #include <type_traits>
@@ -35,7 +35,7 @@ template <class Fn, class Value> decltype(auto) _invoke(Fn& fn, Value& value)
   }
 }
 
-template <class T, class E> Slot<T>& _value(std::expected<T, E>& outcome)
+template <class T, class Outcome> Slot<T>& _value(Outcome& outcome)
 {
   if constexpr (std::is_void_v<T>) {
     return UNIT;
@@ -51,7 +51,7 @@ inline constexpr std::size_t TAG_COUNT =
 
 template <class... Entries> struct Tags
 {
-  template <class T> using Outcome = std::expected<T, std::variant<Entries...>>;
+  template <class T> using Outcome = Result<T, std::variant<Entries...>>;
 
   template <class... Arms>
   static constexpr bool COVERS = sizeof...(Entries) == sizeof...(Arms) &&
