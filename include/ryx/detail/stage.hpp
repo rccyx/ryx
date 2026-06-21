@@ -3,6 +3,7 @@
 
 #include "ryx/detail/dispatch.hpp"
 #include "ryx/failure.hpp"
+#include "ryx/result.hpp"
 #include "ryx/task.hpp"
 
 #include <expected>
@@ -15,12 +16,17 @@ template <class T> struct Expected;
 template <class T, class E> struct Expected<std::expected<T, E>>
 {
   using Value = Slot<T>;
+  using Payload = T;
   using Error = E;
   static constexpr bool ASYNC = false;
 };
 
 template <class T, class E>
-struct Expected<task<std::expected<T, E>>> : Expected<std::expected<T, E>>
+struct Expected<Result<T, E>> : Expected<std::expected<T, E>>
+{
+};
+
+template <class T> struct Expected<task<T>> : Expected<T>
 {
   static constexpr bool ASYNC = true;
 };
@@ -62,7 +68,7 @@ template <FixedString Tag, class Fn, class Input> struct Tagged
       auto failure = _failure(outcome);
       return route.error(failure);
     }
-    return route.success(_value(outcome));
+    return route.success(_value<typename Output::Payload>(outcome));
   }
 
   template <class R, class Pass, class Error>
@@ -79,17 +85,17 @@ template <FixedString Tag, class Fn, class Input> struct Tagged
   }
 
 private:
-  template <class R, class T, class E, class Pass, class Error>
-  static task<R> _resume(std::expected<T, E>& outcome, Route<Pass, Error> route)
+  template <class R, class Outcome, class Pass, class Error>
+  static task<R> _resume(Outcome& outcome, Route<Pass, Error> route)
   {
     if (!outcome) {
       auto failure = _failure(outcome);
       co_return co_await route.error(failure);
     }
-    co_return co_await route.success(_value(outcome));
+    co_return co_await route.success(_value<typename Output::Payload>(outcome));
   }
 
-  template <class T, class E> static Fault _failure(std::expected<T, E>& outcome)
+  template <class Outcome> static Fault _failure(Outcome& outcome)
   {
     return {.cause = std::move(outcome).error(), .ctx = {}};
   }
