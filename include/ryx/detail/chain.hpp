@@ -4,6 +4,7 @@
 #include "ryx/detail/dispatch.hpp"
 #include "ryx/detail/stage.hpp"
 #include "ryx/failure.hpp"
+#include "ryx/result.hpp"
 #include "ryx/task.hpp"
 
 #include <concepts>
@@ -98,7 +99,7 @@ public:
 
     auto success = [](Value& value) -> Outcome {
       if constexpr (std::is_void_v<T>) {
-        return {};
+        return ok();
       }
       else {
         return Outcome(std::in_place, std::move(value));
@@ -106,7 +107,7 @@ public:
     };
 
     auto error = []<class Fault>(Fault& failure) -> Outcome {
-      return Outcome(std::unexpect, std::in_place_type<Fault>, std::move(failure));
+      return Outcome(std::unexpect, std::move(failure));
     };
     return _finish<Outcome>(Terminal{success, error});
   }
