@@ -5,6 +5,7 @@
 #include "ryx/detail/dispatch.hpp"
 #include "ryx/detail/stage.hpp"
 #include "ryx/failure.hpp" // IWYU pragma: export
+#include "ryx/result.hpp"  // IWYU pragma: export
 #include "ryx/task.hpp"    // IWYU pragma: export
 
 #include <type_traits>
