@@ -7,14 +7,15 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 LIMITS = {".cpp": 350, ".hpp": 260}
 INCLUDE = re.compile(r'^\s*#\s*include\s*(["<])([^">]+)[">]')
-PUBLIC = {"failure.hpp", "ryx.hpp", "task.hpp"}
+PUBLIC = {"failure.hpp", "result.hpp", "ryx.hpp", "task.hpp"}
 DEPENDENCIES = {
     "failure.hpp": set(),
+    "result.hpp": set(),
     "task.hpp": set(),
-    "detail/dispatch.hpp": {"failure.hpp"},
-    "detail/stage.hpp": {"detail/dispatch.hpp", "failure.hpp", "task.hpp"},
-    "detail/chain.hpp": {"detail/dispatch.hpp", "detail/stage.hpp", "failure.hpp", "task.hpp"},
-    "ryx.hpp": {"detail/chain.hpp", "detail/dispatch.hpp", "detail/stage.hpp", "failure.hpp", "task.hpp"},
+    "detail/dispatch.hpp": {"failure.hpp", "result.hpp"},
+    "detail/stage.hpp": {"detail/dispatch.hpp", "failure.hpp", "result.hpp", "task.hpp"},
+    "detail/chain.hpp": {"detail/dispatch.hpp", "detail/stage.hpp", "failure.hpp", "result.hpp", "task.hpp"},
+    "ryx.hpp": {"detail/chain.hpp", "detail/dispatch.hpp", "detail/stage.hpp", "failure.hpp", "result.hpp", "task.hpp"},
 }
 
 
