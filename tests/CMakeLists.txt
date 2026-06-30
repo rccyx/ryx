@@ -1,4 +1,4 @@
-foreach(suite IN ITEMS sync async task contracts)
+foreach(suite IN ITEMS sync async task contracts result)
   add_executable(ryx_${suite} ${suite}.cpp)
   target_link_libraries(ryx_${suite} PRIVATE ryx::ryx)
   enable_warnings(ryx_${suite})
