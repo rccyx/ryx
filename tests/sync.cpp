@@ -59,15 +59,15 @@ auto _config(std::string_view text)
           [](std::unique_ptr<std::string>& buffer) { return _parse(*buffer); });
 }
 
-void _resolves_to_expected()
+void _resolves_to_tagged_result()
 {
   using Outcome =
-      std::expected<int, std::variant<ryx::Failure<"ReadFailed", ReadError>,
-                                      ryx::Failure<"ParseFailed", std::errc>>>;
+      ryx::Result<int, std::variant<ryx::Failure<"ReadFailed", ReadError>,
+                                    ryx::Failure<"ParseFailed", std::errc>>>;
 
   auto success = _config("42").resolve();
   static_assert(std::same_as<decltype(success), Outcome>);
-  check(success == 42);
+  check(success && *success == 42);
 
   const auto read = _config("").ctx("loading settings").resolve();
   check(!read);
@@ -201,7 +201,7 @@ void _preserves_nested_success_and_failure_variants()
 {
   using ReadFailure = ryx::Failure<"ReadFailed", ReadError>;
   using ChoiceFailure = ryx::Failure<"ChoiceFailed", std::errc>;
-  using Outcome = std::expected<Choice, std::variant<ReadFailure, ChoiceFailure>>;
+  using Outcome = ryx::Result<Choice, std::variant<ReadFailure, ChoiceFailure>>;
   static_assert(std::same_as<decltype(_choice_chain("")), Outcome>);
 
   const auto numeric = _choice_chain("0");
@@ -245,12 +245,12 @@ void _passes_thrown_stage_exceptions_to_the_caller()
 void _can_catch_a_third_party_exception_as_a_tagged_failure()
 {
   const auto outcome =
-      ryx::step<"ParseFailed">([]() -> std::expected<int, std::exception_ptr> {
+      ryx::step<"ParseFailed">([]() -> ryx::Result<int, std::exception_ptr> {
         try {
-          return std::stoi("invalid");
+          return ryx::ok(std::stoi("invalid"));
         }
         catch (const std::invalid_argument&) {
-          return std::unexpected(std::current_exception());
+          return ryx::err(std::current_exception());
         }
       }).resolve();
   check(!outcome);
@@ -279,7 +279,7 @@ void _value_throws_with_the_resolved_tagged_error()
 
 int main()
 {
-  _resolves_to_expected();
+  _resolves_to_tagged_result();
   _matches_while_borrowed_storage_is_alive();
   _promotes_nested_tags_and_context();
   _runs_lazily_and_skips_after_void_failure();
