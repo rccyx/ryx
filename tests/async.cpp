@@ -25,7 +25,7 @@ namespace {
 using ReadPortFailure = ryx::Failure<"ReadPortFailed", std::errc>;
 using ValidatePortFailure = ryx::Failure<"ValidatePortFailed", std::errc>;
 using PortOutcome =
-    std::expected<int, std::variant<ReadPortFailure, ValidatePortFailure>>;
+    ryx::Result<int, std::variant<ReadPortFailure, ValidatePortFailure>>;
 
 constexpr std::string_view HELD_TEXT = "value held across terminal suspension";
 
@@ -225,7 +225,7 @@ void _resolving_prefix_returns_only_its_value_and_tags()
 {
   auto result = _port_prefix(8080).resolve();
   static_assert(std::same_as<decltype(result), PortOutcome>);
-  check(result == 8080);
+  check(result && *result == 8080);
 }
 
 Run _resolve_invalid_port(std::optional<int>& published_port)
@@ -241,8 +241,8 @@ Run _resolve_invalid_port(std::optional<int>& published_port)
                      .resolve();
   using PublishPortFailure = ryx::Failure<"PublishPortFailed", std::errc>;
   using Outcome =
-      std::expected<void, std::variant<ReadPortFailure, ValidatePortFailure,
-                                       PublishPortFailure>>;
+      ryx::Result<void, std::variant<ReadPortFailure, ValidatePortFailure,
+                                     PublishPortFailure>>;
   static_assert(std::same_as<decltype(pending), ryx::task<Outcome>>);
   const auto result = co_await std::move(pending);
   check(!result);
