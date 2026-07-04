@@ -180,10 +180,10 @@ void _preserves_five_typed_causes_through_nested_steps()
 
   using ConnectFailure = ryx::Failure<"ConnectFailed", ServiceError>;
   using Outcome =
-      std::expected<void,
-                    std::variant<ryx::Failure<"ReadSettingsFailed", std::errc>,
-                                 ryx::Failure<"DatabaseLookupFailed", std::errc>,
-                                 ConnectFailure>>;
+      ryx::Result<void,
+                  std::variant<ryx::Failure<"ReadSettingsFailed", std::errc>,
+                               ryx::Failure<"DatabaseLookupFailed", std::errc>,
+                               ConnectFailure>>;
   static_assert(std::same_as<decltype(outcome), const Outcome>);
   check(!outcome);
   const auto& failure = check_alternative<ConnectFailure>(outcome.error());
