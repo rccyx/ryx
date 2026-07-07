@@ -28,7 +28,7 @@ int main()
   return ryx::step<"First">(stage).and_then<"Second">(next).match(
       success, ryx::on<"First">(fail), ryx::on<"First">(fail));
 #elif defined(DUPLICATE_TAG)
-  return ryx::step<"First">(stage).and_then<"First">(next).resolve().value_or(0);
+  static_cast<void>(ryx::step<"First">(stage).and_then<"First">(next).resolve());
 #elif defined(WRONG_RETURN)
   return ryx::step<"First">(stage).match(
       success, ryx::on<"First">([](auto&) { return false; }));
@@ -42,20 +42,18 @@ int main()
       .and_then([&](int&) { return ryx::step<"Child">(stage); })
       .match(success, ryx::on<"First">(fail));
 #elif defined(DUPLICATE_CHILD_TAG)
-  return ryx::step<"First">(stage)
-      .and_then([&](int&) { return ryx::step<"First">(stage); })
-      .resolve()
-      .value_or(0);
+  static_cast<void>(ryx::step<"First">(stage)
+                        .and_then([&](int&) { return ryx::step<"First">(stage); })
+                        .resolve());
 #elif defined(VOID_STAGE_ARITY)
-  return ryx::step<"First">([] { return std::expected<void, bool>{}; })
-      .and_then<"Second">(next)
-      .resolve()
-      .value_or(0);
+  static_cast<void>(ryx::step<"First">([] { return std::expected<void, bool>{}; })
+                        .and_then<"Second">(next)
+                        .resolve());
 #elif defined(VOID_MATCH_ARITY)
   return ryx::step<"First">([] { return std::expected<void, bool>{}; })
       .match(success, ryx::on<"First">(fail));
 #elif defined(VALUE_STAGE_ARITY)
-  return ryx::step<"First">(stage).and_then<"Second">(stage).resolve().value_or(0);
+  static_cast<void>(ryx::step<"First">(stage).and_then<"Second">(stage).resolve());
 #elif defined(WRONG_ERROR_TYPE)
   return ryx::step<"First">(stage).match(
       success,
