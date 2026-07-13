@@ -14,18 +14,16 @@ Standard `.and_then()` requires the same error type on both sides. If the Redis 
 
 ryx builds that variant from the chain. Tag the Redis call `"SessionLookupFailed"` and the Postgres call `"InvoiceQueryFailed"`. Those tags give you two distinct failure types even if both carry the same `std::error_code`. Each stage can keep its own error type.
 
-Use `.resolve()` to return the whole outcome as a `std::expected`. Use `.match()` when the caller needs to act on each failure. Add a quota check tagged `"RateLimited"` and the endpoint's existing `.match()` stops compiling until you give that failure an arm.
+Use `.resolve()` to return the whole outcome as a `ryx::Result`. Use `.match()` when the caller needs to act on each failure. Add a quota check tagged `"RateLimited"` and the endpoint's existing `.match()` stops compiling until you give that failure an arm.
 
 ## Example
 
 Parsing a port and checking its range both return `std::errc` on failure. The tag selects which message the program prints.
 
 ```cpp
-#include <ryx/ryx.hpp>
-
 #include <charconv>
 #include <cstdio>
-#include <expected>
+#include <ryx/ryx.hpp>
 #include <string_view>
 #include <system_error>
 
@@ -37,54 +35,61 @@ int main(int argc, char** argv)
   }
 
   const std::string_view text = argv[1];
-  return ryx::step<"PortParseFailed">([text]() -> std::expected<int, std::errc> {
-    int port = 0;
-    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), port);
-    if (error != std::errc{}) {
-      return std::unexpected(error);
-    }
-    if (end != text.data() + text.size()) {
-      return std::unexpected(std::errc::invalid_argument);
-    }
-    return port;
-  }).and_then<"PortOutOfRange">([](int port) -> std::expected<int, std::errc> {
-    if (port < 1 || port > 65535) {
-      return std::unexpected(std::errc::result_out_of_range);
-    }
-    return port;
-  }).match(
-      [](int port) {
-        std::printf("%d\n", port);
-        return 0;
-      },
-      ryx::on<"PortParseFailed">([](const ryx::Failure<"PortParseFailed", std::errc>& failure) {
-        std::fputs(failure.cause == std::errc::result_out_of_range
-                       ? "port exceeds the integer range\n"
-                       : "port must be a decimal integer\n",
-                   stderr);
-        return 1;
-      }),
-      ryx::on<"PortOutOfRange">([](const ryx::Failure<"PortOutOfRange", std::errc>&) {
-        std::fputs("port must be between 1 and 65535\n", stderr);
-        return 1;
-      }));
+  return ryx::step<"PortParseFailed">([text]() -> ryx::Result<int, std::errc> {
+           int port = 0;
+           const auto [end, error] =
+               std::from_chars(text.data(), text.data() + text.size(), port);
+           if (error != std::errc{}) {
+             return ryx::err(error);
+           }
+           if (end != text.data() + text.size()) {
+             return ryx::err(std::errc::invalid_argument);
+           }
+           return ryx::ok(port);
+         })
+      .and_then<"PortOutOfRange">([](int port) -> ryx::Result<int, std::errc> {
+        if (port < 1 || port > 65535) {
+          return ryx::err(std::errc::result_out_of_range);
+        }
+        return ryx::ok(port);
+      })
+      .match(
+          [](int port) {
+            std::printf("%d\n", port);
+            return 0;
+          },
+          ryx::on<"PortParseFailed">(
+              [](const ryx::Failure<"PortParseFailed", std::errc>& failure) {
+                std::fputs(failure.cause == std::errc::result_out_of_range
+                               ? "port exceeds the integer range\n"
+                               : "port must be a decimal integer\n",
+                           stderr);
+                return 1;
+              }),
+          ryx::on<"PortOutOfRange">(
+              [](const ryx::Failure<"PortOutOfRange", std::errc>&) {
+                std::fputs("port must be between 1 and 65535\n", stderr);
+                return 1;
+              }));
 }
 ```
 
 ## Chain contract
 
+Stages can return `ryx::Result<T, E>` or a third-party `std::expected<T, E>` directly. Declare the result type once and use `ryx::ok(value)`, `ryx::ok()` for `void`, and `ryx::err(cause)` in the return branches.
+
 - `ryx::step<"Tag">(fn)` starts a chain with a zero-argument callable. `.and_then<"Tag">(fn)` passes the preceding success value as an lvalue. After a `void` success, the next callable takes no arguments.
 - `.and_then(fn)` incorporates a child chain. Tags must be unique across the full chain, including children.
 - `ryx::Failure<Tag, E>` stores the original error in `cause`. `.ctx(text)` copies a diagnostic frame into the chain. Frames keep their attachment order, with outer frames before child frames on nested failure.
-- `.resolve()` produces `std::expected<T, std::variant<Failure<...>, ...>>` with error alternatives in stage order. `.match(ok, arms...)` calls `ok` with the final value as an lvalue, or with no arguments for `void`. Each `ryx::on<"Tag">(fn)` receives its tagged failure as an lvalue. All callbacks must produce the same type, including `void`.
+- `.resolve()` produces `ryx::Result<T, std::variant<Failure<...>, ...>>` with error alternatives in stage order. `.match(ok, arms...)` calls `ok` with the final value as an lvalue, or with no arguments for `void`. Each `ryx::on<"Tag">(fn)` receives its tagged failure as an lvalue. All callbacks must produce the same type, including `void`.
 
 Calls that extend or execute a chain are rvalue-qualified. Use `std::move(chain)` for a named chain. Callables are stored by value, and intermediate values live through terminal handling. Captured references and any borrowed storage returned by a terminal must outlive their use.
 
 ## Coroutines
 
-A stage can return `ryx::task<std::expected<T, E>>`. With an async stage, either terminal returns a lazy `ryx::task` and the chain executes sequentially when awaited. A match callback can return `ryx::task<R>` alongside callbacks returning `R`. Any such callback makes the whole match lazy, including when a synchronous callback is selected. The caller supplies scheduling through its awaitables.
+A stage can return `ryx::task<ryx::Result<T, E>>` or `ryx::task<std::expected<T, E>>`. With an async stage, either terminal returns a lazy `ryx::task` and the chain executes sequentially when awaited. A match callback can return `ryx::task<R>` alongside callbacks returning `R`. Any such callback makes the whole match lazy, including when a synchronous callback is selected. The caller supplies scheduling through its awaitables.
 
-In exception-enabled builds, exceptions from stages and callbacks propagate through the terminal call or its `co_await`. Tagged failures come from `std::unexpected`. The library also supports builds with exceptions and RTTI disabled.
+In exception-enabled builds, exceptions from stages and callbacks propagate through the terminal call or its `co_await`. Catch specific exceptions at the call site and return `ryx::err(std::current_exception())` from a stage with error type `std::exception_ptr` to preserve the original exception. The library also supports builds with exceptions and RTTI disabled.
 
 ## Build
 
