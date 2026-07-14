@@ -13,7 +13,7 @@
 
 namespace ryx {
 
-template <FixedString Tag, class Fn> [[nodiscard]] auto step(Fn&& fn)
+template <FixedString Tag, class Fn> [[nodiscard]] auto run(Fn&& fn)
 {
   using Operation = detail::Tagged<Tag, std::decay_t<Fn>, detail::Slot<void>>;
   using Pipeline = detail::Stage<detail::Start, Operation>;
