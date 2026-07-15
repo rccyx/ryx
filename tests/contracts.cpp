@@ -45,7 +45,7 @@ using ServiceError = CausedBy<ConfigurationError>;
 
 auto _decode(const std::string& text)
 {
-  return ryx::step<"DecodeFailed">([&text]() -> std::expected<int, std::errc> {
+  return ryx::run<"DecodeFailed">([&text]() -> std::expected<int, std::errc> {
            int port = 0;
            const auto [end, error] =
                std::from_chars(text.data(), text.data() + text.size(), port);
@@ -119,7 +119,7 @@ void _routes_each_failure_and_keeps_exact_types()
           observed.push_back(
               {.tag = error.tag(), .cause = error.cause, .ctx = error.ctx});
         };
-    ryx::step<"InputMissing">([&] { return _read_port_text(entry.input); })
+    ryx::run<"InputMissing">([&] { return _read_port_text(entry.input); })
         .and_then(_decode)
         .and_then<"BindFailed">(_check_bind)
         .ctx("config")
@@ -138,8 +138,8 @@ void _routes_each_failure_and_keeps_exact_types()
 
 auto _connect(ServiceError error)
 {
-  return ryx::step<"ConnectFailed">([error = std::move(error)]() mutable
-                                        -> std::expected<void, ServiceError> {
+  return ryx::run<"ConnectFailed">([error = std::move(error)]() mutable
+                                       -> std::expected<void, ServiceError> {
            return std::unexpected(std::move(error));
          })
       .ctx("connecting");
@@ -147,7 +147,7 @@ auto _connect(ServiceError error)
 
 auto _open_database(ServiceError error)
 {
-  return ryx::step<"DatabaseLookupFailed">(
+  return ryx::run<"DatabaseLookupFailed">(
              [] { return std::expected<void, std::errc>{}; })
       .and_then([error = std::move(error)]() mutable {
         return _connect(std::move(error));
@@ -170,7 +170,7 @@ void _preserves_five_typed_causes_through_nested_steps()
                                     .cause = std::move(network)}}}
   };
 
-  const auto outcome = ryx::step<"ReadSettingsFailed">(
+  const auto outcome = ryx::run<"ReadSettingsFailed">(
                            [] { return std::expected<void, std::errc>{}; })
                            .and_then([error = std::move(error)]() mutable {
                              return _open_database(std::move(error));

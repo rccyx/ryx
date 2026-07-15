@@ -36,7 +36,7 @@ template <class T, class Check> void _check_payload(T value, Check verify)
   using Outcome = Result<bool, std::variant<ryx::Failure<"SeedFailed", Code>,
                                             ryx::Failure<"CheckFailed", Code>>>;
   const auto outcome =
-      ryx::step<"SeedFailed">(
+      ryx::run<"SeedFailed">(
           [&]() -> Result<T, Code> { return ok(std::move(value)); })
           .template and_then<"CheckFailed">([&](T& payload) -> Result<bool, Code> {
             return ok(verify(payload));
@@ -50,7 +50,7 @@ void _void_stage_passes_no_argument_and_failure_stops_chain()
 {
   using Failure = ryx::Failure<"NullFailed", std::unique_ptr<int>>;
   const auto outcome =
-      ryx::step<"VoidFailed">([]() -> Result<void, Code> { return ok(); })
+      ryx::run<"VoidFailed">([]() -> Result<void, Code> { return ok(); })
           .and_then<"NullFailed">([]() -> Result<void, std::unique_ptr<int>> {
             return err(std::make_unique<int>(42));
           })
@@ -72,7 +72,7 @@ ryx::task<Result<void, Code>> _ready()
 Run _async_void()
 {
   auto pending =
-      ryx::step<"ReadyFailed">(_ready)
+      ryx::run<"ReadyFailed">(_ready)
           .and_then<"ReadFailed">([]() -> std::expected<int, Code> { return 42; })
           .resolve();
   using Outcome = Result<int, std::variant<ryx::Failure<"ReadyFailed", Code>,
