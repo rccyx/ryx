@@ -66,10 +66,10 @@ void _promotes_async_child_and_keeps_parent_storage_alive()
 {
   Event event;
   auto pending =
-      ryx::step<"OpenFailed">(
+      ryx::run<"OpenFailed">(
           [] { return std::expected<std::string, bool>("connection"); })
           .and_then([&](std::string& owned) {
-            return ryx::step<"FetchFailed">([&] { return _fetch(event, owned); });
+            return ryx::run<"FetchFailed">([&] { return _fetch(event, owned); });
           })
           .and_then<"ParseFailed">([](std::string_view& text) {
             check(text == "connection");
@@ -94,7 +94,7 @@ void _awaits_async_success_before_releasing_values()
 {
   Event event;
   auto pending =
-      ryx::step<"ReadFailed">([]() -> ryx::task<std::expected<std::string, bool>> {
+      ryx::run<"ReadFailed">([]() -> ryx::task<std::expected<std::string, bool>> {
         co_return std::string(HELD_TEXT);
       })
           .match(
@@ -110,7 +110,7 @@ void _awaits_async_success_before_releasing_values()
 void _async_failure_handler_promotes_sync_chain_and_owns_cause()
 {
   Event event;
-  auto pending = ryx::step<"ReadFailed">([]() -> std::expected<int, std::string> {
+  auto pending = ryx::run<"ReadFailed">([]() -> std::expected<int, std::string> {
                    return std::unexpected(std::string(HELD_TEXT));
                  })
                      .match([](int&) { return std::size_t{0}; },
@@ -125,7 +125,7 @@ void _async_failure_handler_promotes_sync_chain_and_owns_cause()
 void _promotes_sync_prefix_with_immovable_value()
 {
   auto pending =
-      ryx::step<"CreateFailed">(
+      ryx::run<"CreateFailed">(
           [] { return std::expected<std::mutex, bool>(std::in_place); })
           .and_then<"LockFailed">(
               [](std::mutex& mutex)
@@ -150,7 +150,7 @@ ryx::task<std::expected<void, FetchError>> _offline()
 Run _resolves_async_void_failure(bool& checked)
 {
   const auto outcome =
-      co_await ryx::step<"Offline">(_offline).ctx("fetching").resolve();
+      co_await ryx::run<"Offline">(_offline).ctx("fetching").resolve();
   check(!outcome);
   const auto& error =
       check_alternative<ryx::Failure<"Offline", FetchError>>(outcome.error());
@@ -164,14 +164,14 @@ Run _matches_async_void_success(bool& checked)
   const auto stage = []() -> ryx::task<std::expected<void, bool>> {
     co_return std::expected<void, bool>{};
   };
-  co_await ryx::step<"VoidFailed">(stage).match(
+  co_await ryx::run<"VoidFailed">(stage).match(
       [&] { checked = true; }, ryx::on<"VoidFailed">([](auto&) { check(false); }));
 }
 
 Run _skip_publication_after_failed_fetch(Event& event, std::string& output)
 {
   const auto result =
-      co_await ryx::step<"PrepareFailed">([] {
+      co_await ryx::run<"PrepareFailed">([] {
         return std::expected<std::string, std::errc>("fetch in progress");
       })
           .and_then<"FetchFailed">(
@@ -206,7 +206,7 @@ void _async_failure_skips_later_stages()
 
 auto _port_prefix(std::optional<int> port)
 {
-  return ryx::step<"ReadPortFailed">([port]() -> std::expected<int, std::errc> {
+  return ryx::run<"ReadPortFailed">([port]() -> std::expected<int, std::errc> {
            if (!port) {
              return std::unexpected(std::errc::no_message);
            }
@@ -294,7 +294,7 @@ void _await_rethrows_stage_and_handler_exceptions()
   Event stage_event;
   _check_exception_after_signal(
       stage_event,
-      ryx::step<"ReadFailed">([&]() -> ryx::task<std::expected<void, FetchError>> {
+      ryx::run<"ReadFailed">([&]() -> ryx::task<std::expected<void, FetchError>> {
         co_await _throw_after_signal(stage_event);
         co_return std::expected<void, FetchError>{};
       }).match([] { check(false); }, ryx::on<"ReadFailed">([](auto&) {
@@ -304,7 +304,7 @@ void _await_rethrows_stage_and_handler_exceptions()
   Event handler_event;
   _check_exception_after_signal(
       handler_event,
-      ryx::step<"ReadFailed">([]() -> std::expected<void, FetchError> {
+      ryx::run<"ReadFailed">([]() -> std::expected<void, FetchError> {
         return std::unexpected(FetchError::unavailable);
       }).match([] { check(false); }, ryx::on<"ReadFailed">([&](auto&) {
                  return _throw_after_signal(handler_event);

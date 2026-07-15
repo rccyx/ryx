@@ -54,7 +54,7 @@ std::expected<int, std::errc> _parse(std::string_view text)
 
 auto _config(std::string_view text)
 {
-  return ryx::step<"ReadFailed">([text] { return _read(text); })
+  return ryx::run<"ReadFailed">([text] { return _read(text); })
       .and_then<"ParseFailed">(
           [](std::unique_ptr<std::string>& buffer) { return _parse(*buffer); });
 }
@@ -89,7 +89,7 @@ void _matches_while_borrowed_storage_is_alive()
   };
 
   const auto length =
-      ryx::step<"ReadFailed">([] { return _read("settings"); })
+      ryx::run<"ReadFailed">([] { return _read("settings"); })
           .and_then<"ViewFailed">(
               [](std::unique_ptr<std::string>& buffer)
                   -> std::expected<std::string_view, std::errc> {
@@ -108,9 +108,9 @@ void _matches_while_borrowed_storage_is_alive()
 void _promotes_nested_tags_and_context()
 {
   auto plan =
-      ryx::step<"ReadFailed">([] { return _read("wrong"); })
+      ryx::run<"ReadFailed">([] { return _read("wrong"); })
           .and_then([](std::unique_ptr<std::string>& buffer) {
-            return ryx::step<"ParseFailed">([&buffer] { return _parse(*buffer); })
+            return ryx::run<"ParseFailed">([&buffer] { return _parse(*buffer); })
                 .ctx("parsing");
           })
           .ctx("loading");
@@ -129,7 +129,7 @@ void _promotes_nested_tags_and_context()
 void _runs_lazily_and_skips_after_void_failure()
 {
   std::string output;
-  auto plan = ryx::step<"WriteFailed">([&]() -> std::expected<void, std::errc> {
+  auto plan = ryx::run<"WriteFailed">([&]() -> std::expected<void, std::errc> {
                 output = "partial";
                 return std::unexpected(std::errc::io_error);
               }).and_then<"FinishFailed">([&]() -> std::expected<void, std::errc> {
@@ -146,7 +146,7 @@ template <class T, class Verify>
 void _check_payload(const T& payload, Verify verify)
 {
   auto outcome =
-      ryx::step<"StartFailed">([] { return std::expected<void, bool>{}; })
+      ryx::run<"StartFailed">([] { return std::expected<void, bool>{}; })
           .template and_then<"PayloadFailed">(
               [&payload] { return std::expected<T, bool>(payload); })
           .template and_then<"VerifyFailed">([verify](T& value) {
@@ -190,9 +190,9 @@ std::expected<Choice, std::errc> _choose(std::string_view text)
 
 auto _choice_chain(std::string_view text)
 {
-  return ryx::step<"ReadFailed">([text] { return _read(text); })
+  return ryx::run<"ReadFailed">([text] { return _read(text); })
       .and_then([](const std::unique_ptr<std::string>& input) {
-        return ryx::step<"ChoiceFailed">([&input] { return _choose(*input); });
+        return ryx::run<"ChoiceFailed">([&input] { return _choose(*input); });
       })
       .resolve();
 }
@@ -234,7 +234,7 @@ template <class Exception, class Fn> Exception _check_throws(Fn&& action)
 void _passes_thrown_stage_exceptions_to_the_caller()
 {
   _check_throws<std::invalid_argument>([] {
-    ryx::step<"ParseFailed">([]() -> std::expected<int, std::errc> {
+    ryx::run<"ParseFailed">([]() -> std::expected<int, std::errc> {
       return std::stoi("invalid");
     }).match([](int&) { check(false); }, ryx::on<"ParseFailed">([](auto&) {
                check(false);
@@ -245,7 +245,7 @@ void _passes_thrown_stage_exceptions_to_the_caller()
 void _can_catch_a_third_party_exception_as_a_tagged_failure()
 {
   const auto outcome =
-      ryx::step<"ParseFailed">([]() -> ryx::Result<int, std::exception_ptr> {
+      ryx::run<"ParseFailed">([]() -> ryx::Result<int, std::exception_ptr> {
         try {
           return ryx::ok(std::stoi("invalid"));
         }
