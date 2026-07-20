@@ -42,7 +42,7 @@ void _destroying_suspended_terminal_releases_values_and_unregisters_waiter()
   Event event;
   std::weak_ptr<int> retained;
   auto pending =
-      ryx::step<"OpenFailed">([&] {
+      ryx::run<"OpenFailed">([&] {
         auto value = std::make_shared<int>(42);
         retained = value;
         return std::expected<std::shared_ptr<int>, bool>(std::move(value));
@@ -97,7 +97,7 @@ void _dropping_unawaited_task_releases_its_capture()
 
 void _terminate_from_match()
 {
-  ryx::step<"ReadFailed">([]() -> std::expected<void, std::errc> {
+  ryx::run<"ReadFailed">([]() -> std::expected<void, std::errc> {
     return std::unexpected(std::errc::io_error);
   }).match([] { check(false); }, ryx::on<"ReadFailed">([](auto&) {
              std::terminate();
