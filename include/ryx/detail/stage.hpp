@@ -7,26 +7,26 @@
 #include "ryx/task.hpp"
 
 #include <expected>
+#include <type_traits>
 #include <utility>
 
 namespace ryx::detail {
 
-template <class T> struct Expected;
+template <class T> struct StageOutput;
 
-template <class T, class E> struct Expected<std::expected<T, E>>
+template <class T, class E> struct StageOutput<std::expected<T, E>>
 {
-  using Value = Slot<T>;
   using Payload = T;
   using Error = E;
   static constexpr bool ASYNC = false;
 };
 
 template <class T, class E>
-struct Expected<Result<T, E>> : Expected<std::expected<T, E>>
+struct StageOutput<Result<T, E>> : StageOutput<std::expected<T, E>>
 {
 };
 
-template <class T> struct Expected<task<T>> : Expected<T>
+template <class T> struct StageOutput<task<T>> : StageOutput<T>
 {
   static constexpr bool ASYNC = true;
 };
@@ -52,8 +52,9 @@ struct Start
 template <FixedString Tag, class Fn, class Input> struct Tagged
 {
   using Return = decltype(_invoke(std::declval<Fn&>(), std::declval<Input&>()));
-  using Output = Expected<Return>;
-  using Value = typename Output::Value;
+  using Output = StageOutput<Return>;
+  using Payload = typename Output::Payload;
+  using Value = Slot<Payload>;
   using Fault = Failure<Tag, typename Output::Error>;
   using Failures = Tags<Fault>;
   static constexpr bool ASYNC = Output::ASYNC;
@@ -64,11 +65,7 @@ template <FixedString Tag, class Fn, class Input> struct Tagged
   R sync(Input& input, Route<Pass, Error> route)
   {
     auto outcome = _invoke(fn, input);
-    if (!outcome) {
-      auto failure = _failure(outcome);
-      return route.error(failure);
-    }
-    return route.success(_value<typename Output::Payload>(outcome));
+    return _dispatch<R, false>(outcome, route);
   }
 
   template <class R, class Pass, class Error>
@@ -76,28 +73,43 @@ template <FixedString Tag, class Fn, class Input> struct Tagged
   {
     if constexpr (ASYNC) {
       auto outcome = co_await _invoke(fn, input);
-      co_return co_await _resume<R>(outcome, std::move(route));
+      co_return co_await _dispatch<R, true>(outcome, route);
     }
     else {
       auto outcome = _invoke(fn, input);
-      co_return co_await _resume<R>(outcome, std::move(route));
+      co_return co_await _dispatch<R, true>(outcome, route);
     }
   }
 
 private:
-  template <class R, class Outcome, class Pass, class Error>
-  static task<R> _resume(Outcome& outcome, Route<Pass, Error> route)
+  template <class R, bool Async, class Outcome, class Pass, class Error>
+  static auto _dispatch(Outcome& outcome, Route<Pass, Error>& route)
+      -> std::conditional_t<Async, task<R>, R>
   {
-    if (!outcome) {
-      auto failure = _failure(outcome);
-      co_return co_await route.error(failure);
+    if (outcome) {
+      return route.success(_value<Payload>(outcome));
     }
-    co_return co_await route.success(_value<typename Output::Payload>(outcome));
+
+    if constexpr (Async) {
+      return _await_failure<R>(outcome, route.error);
+    }
+    else {
+      auto failure = _failure(outcome);
+      return route.error(failure);
+    }
   }
 
   template <class Outcome> static Fault _failure(Outcome& outcome)
   {
     return {.cause = std::move(outcome).error(), .ctx = {}};
+  }
+
+  template <class R, class Outcome, class Error>
+  static task<R> _await_failure(Outcome& outcome, Error& error)
+  {
+    // the failure must outlive a suspending handler
+    auto failure = _failure(outcome);
+    co_return co_await error(failure);
   }
 };
 
