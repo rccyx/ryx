@@ -1,0 +1,122 @@
+#include "ryx/ryx.hpp"
+
+#include "await.hpp"
+#include "check.hpp"
+
+#include <cstdio>
+#include <exception>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <system_error>
+
+namespace {
+
+struct Request
+{
+  Event query_ready;
+  int status = 0;
+};
+
+using QueryFailure = ryx::Failure<"QueryFailed", std::exception_ptr>;
+
+int _receive_rows(bool connected)
+{
+  if (!connected) {
+    throw std::runtime_error("network timeout");
+  }
+  return 42;
+}
+
+ryx::task<int> _query_invoices(Event& ready, bool connected)
+{
+  std::puts("executed query");
+  co_await ready;
+  try {
+    co_return _receive_rows(connected);
+  }
+  catch (const std::runtime_error&) {
+    // cppcheck-suppress missingReturn
+    std::throw_with_nested(std::runtime_error("database query failed"));
+  }
+}
+
+ryx::task<ryx::Result<int, std::exception_ptr>> _load_invoices(Event& ready,
+                                                               bool connected)
+{
+  try {
+    co_return ryx::ok(co_await _query_invoices(ready, connected));
+  }
+  catch (const std::runtime_error&) {
+    co_return ryx::err(std::current_exception());
+  }
+}
+
+void _print_cause(const std::exception& cause)
+{
+  std::fprintf(stderr, "  caused by: %s\n", cause.what());
+  try {
+    std::rethrow_if_nested(cause);
+  }
+  catch (const std::exception& nested) {
+    _print_cause(nested);
+  }
+}
+
+int _report_query_failure(const QueryFailure& failure)
+{
+  constexpr auto TAG = QueryFailure::tag();
+  std::fflush(stdout);
+  std::fprintf(stderr, "%.*s: could not load invoices\n",
+               static_cast<int>(TAG.size()), TAG.data());
+  for (const auto& frame : failure.ctx) {
+    std::fprintf(stderr, "  context: %s\n", frame.c_str());
+  }
+  try {
+    std::rethrow_exception(failure.cause);
+  }
+  catch (const std::runtime_error& cause) {
+    _print_cause(cause);
+  }
+  return 1;
+}
+
+Run _serve(Request& request, bool connected)
+{
+  const auto unexpected_failure = [](const auto&) {
+    return 2;
+  };
+  request.status =
+      co_await ryx::run<"PrepareFailed">([]() -> ryx::Result<void, std::errc> {
+        std::puts("executed prepare");
+        return ryx::ok();
+      })
+          .and_then([&] {
+            return ryx::run<"QueryFailed">([&] {
+                     return _load_invoices(request.query_ready, connected);
+                   })
+                .ctx("reading invoice rows");
+          })
+          .and_then<"PublishFailed">([](int rows) -> ryx::Result<void, std::errc> {
+            std::printf("executed publish: %d invoices\n", rows);
+            return ryx::ok();
+          })
+          .ctx("serving invoice request")
+          .match([] { return 0; }, ryx::on<"PrepareFailed">(unexpected_failure),
+                 ryx::on<"QueryFailed">(_report_query_failure),
+                 ryx::on<"PublishFailed">(unexpected_failure));
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+  const bool connected = argc == 2 && std::string_view(argv[1]) == "--success";
+  Request request;
+  const auto serve = _serve(request, connected);
+  check(!serve.done() && static_cast<bool>(request.query_ready.waiting));
+  std::puts("resuming query");
+  request.query_ready.signal();
+  check(serve.done());
+  return request.status;
+}
