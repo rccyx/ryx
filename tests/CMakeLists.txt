@@ -1,10 +1,25 @@
-foreach(suite IN ITEMS sync async task contracts result)
+set(suites sync async task contracts result composition)
+if(NOT DISABLE_EXCEPTIONS)
+  list(APPEND suites exceptions)
+endif()
+
+foreach(suite IN LISTS suites)
   add_executable(ryx_${suite} ${suite}.cpp)
   target_link_libraries(ryx_${suite} PRIVATE ryx::ryx)
   enable_warnings(ryx_${suite})
   enable_sanitizers(ryx_${suite})
-  add_test(NAME ryx_${suite} COMMAND ryx_${suite})
+  if(NOT suite STREQUAL "exceptions")
+    add_test(NAME ryx_${suite} COMMAND ryx_${suite})
+  endif()
 endforeach()
+
+if(TARGET ryx_exceptions)
+  foreach(scenario IN ITEMS failure success)
+    add_test(NAME ryx_exceptions_${scenario}
+      COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:ryx_exceptions>"
+        "-DSCENARIO=${scenario}" -P "${CMAKE_CURRENT_SOURCE_DIR}/exceptions.cmake")
+  endforeach()
+endif()
 
 function(expect_rejection scenario diagnostic)
   try_compile(compiled
