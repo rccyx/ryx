@@ -28,6 +28,10 @@ cpp_sources := "find include tests -type f \\( -name '*.cpp' -o -name '*.hpp' \\
 @test: build
 	ctest --preset test
 
+@visual-error: ln
+	cmake --build --preset test --target ryx_exceptions
+	status=0; build/test/tests/ryx_exceptions 2>&1 || status=$?; test "$status" -eq 1
+
 # verify ryx compiles and passes all non-throwing tests with -fno-exceptions -fno-rtti.
 @no-exceptions:
 	cmake --preset no-exceptions
