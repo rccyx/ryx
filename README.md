@@ -77,6 +77,8 @@ int main(int argc, char** argv)
 
 Calls that extend or execute a chain are rvalue-qualified. Use `std::move(chain)` for a named chain. Callables are stored by value, and intermediate values live through terminal handling. Captured references and any borrowed storage returned by a terminal must outlive their use.
 
+Compose multiple chains by returning each child from an untagged `.and_then(fn)`. In `ryx::run<"LoadFailed">(load).and_then(validate).and_then(publish)`, `validate` and `publish` can each return a chain with several stages. Each child starts with access to the preceding value through its factory callback. The parent resumes with the child's last success value. The final failure type includes tags from every child, and a failure in one child skips later children.
+
 ## Async stages and match handlers
 
 A stage becomes async when it returns `ryx::task<ryx::Result<T, E>>` or `ryx::task<std::expected<T, E>>`. Returning a child chain with an async stage has the same effect. Keep sync and async callables in the same chain and `co_await` the terminal. A sync-only chain runs on the terminal call. An async chain starts at `co_await`, including its sync prefix. Stages run in order and the first failure skips the remaining stages.
@@ -111,7 +113,51 @@ Here `check_port` completes immediately. A stage that waits for I/O uses an awai
 
 Async `.resolve()` yields the same typed `Result` after `co_await`. Async `.match()` yields the selected handler’s return value. It runs exactly one handler and requires one error arm per tag. Handlers may return `R` or `ryx::task<R>` with the same `R`. A single task-returning handler makes `.match()` lazy even on a sync-only chain and even when a sync handler is selected.
 
-Put terminal logging or other side effects in the selected `match` arm. Exceptions from stages or handlers propagate to the terminal caller or the awaiting coroutine. To turn a specific exception into a tagged failure, catch it inside the stage and return `ryx::err(std::current_exception())` with `std::exception_ptr` as the stage’s error type. Builds with exceptions and RTTI disabled use explicit failure values.
+## Wrapping throwing code
+
+Catch the exception you expect at the call site and return `ryx::err(std::current_exception())`. The stage tag identifies the failed operation, `.ctx()` adds diagnostic frames, and the exception pointer preserves the original cause and any nested exceptions.
+
+```cpp
+#include <ryx/ryx.hpp>
+
+#include <cstdint>
+#include <exception>
+#include <filesystem>
+
+auto config_size(const std::filesystem::path& path)
+{
+  return ryx::run<"ConfigSizeFailed">(
+             [&path]() -> ryx::Result<std::uintmax_t, std::exception_ptr> {
+               try {
+                 return ryx::ok(std::filesystem::file_size(path));
+               }
+               catch (const std::filesystem::filesystem_error&) {
+                 return ryx::err(std::current_exception());
+               }
+             })
+      .ctx("reading configuration")
+      .resolve();
+}
+```
+
+In a coroutine stage, put the throwing `co_await` inside the same `try` block and `co_return` the result. Exceptions that escape a stage or handler propagate through the terminal call or its `co_await`. Builds with exceptions and RTTI disabled use explicit failure values.
+
+### What an exception looks like at the boundary
+
+An application that wraps a throwing invoice query can print a diagnostic like this from its `QueryFailed` match arm. The application supplies the final message, `.ctx()` supplies the operation frames, and the original exception supplies the nested causes.
+
+```text
+executed prepare
+executed query
+resuming query
+QueryFailed: could not load invoices
+  context: serving invoice request
+  context: reading invoice rows
+  caused by: database query failed
+  caused by: network timeout
+```
+
+The query's exception becomes the `QueryFailed` result. That stops the chain before publication. The application's handler decides what to print and which exit status to return.
 
 ## License
 
