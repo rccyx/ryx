@@ -95,8 +95,14 @@ void _dropping_unawaited_task_releases_its_capture()
   check(retained.expired());
 }
 
+void _exit_on_terminate()
+{
+  std::set_terminate([] { std::_Exit(91); });
+}
+
 void _terminate_from_match()
 {
+  _exit_on_terminate();
   ryx::run<"ReadFailed">([]() -> std::expected<void, std::errc> {
     return std::unexpected(std::errc::io_error);
   }).match([] { check(false); }, ryx::on<"ReadFailed">([](auto&) {
@@ -108,6 +114,7 @@ void _await_consumed_task()
 {
   auto pending = _read_when_awaited(std::make_shared<int>(42));
   check(_wait(pending).done());
+  _exit_on_terminate();
   check(_wait(pending).done());
 }
 
@@ -125,7 +132,6 @@ int main(int argc, char** argv)
 {
   if (argc == 2) {
     const std::string_view action = argv[1];
-    std::set_terminate([] { std::_Exit(91); });
     if (action == "--terminate") {
       _terminate_from_match();
     }
