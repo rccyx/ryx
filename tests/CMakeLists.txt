@@ -13,6 +13,11 @@ foreach(suite IN LISTS suites)
   endif()
 endforeach()
 
+add_test(NAME ryx_task_await_consumed
+  COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:ryx_task>"
+    "-DARG=--await-moved" "-DEXPECTED_STATUS=91"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/expect_exit.cmake")
+
 if(TARGET ryx_exceptions)
   foreach(scenario IN ITEMS failure success)
     add_test(NAME ryx_exceptions_${scenario}
