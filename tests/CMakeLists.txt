@@ -18,6 +18,11 @@ add_test(NAME ryx_task_await_consumed
     "-DARG=--await-moved" "-DEXPECTED_STATUS=91"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/expect_exit.cmake")
 
+add_test(NAME ryx_task_terminate_from_match
+  COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:ryx_task>"
+    "-DARG=--terminate" "-DEXPECTED_STATUS=91"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/expect_exit.cmake")
+
 if(TARGET ryx_exceptions)
   foreach(scenario IN ITEMS failure success)
     add_test(NAME ryx_exceptions_${scenario}
@@ -45,7 +50,7 @@ endfunction()
 foreach(scenario IN ITEMS MISSING_ARM UNKNOWN_ARM DUPLICATE_ARM MISSING_CHILD_ARM)
   expect_rejection(${scenario} "ryx match requires exactly one on arm per tag")
 endforeach()
-foreach(scenario IN ITEMS DUPLICATE_TAG DUPLICATE_CHILD_TAG)
+foreach(scenario IN ITEMS DUPLICATE_TAG DUPLICATE_CHILD_TAG DUPLICATE_SIBLING_TAG)
   expect_rejection(${scenario} "ryx requires unique tags across the chain")
 endforeach()
 foreach(scenario IN ITEMS WRONG_RETURN WRONG_ASYNC_RETURN)

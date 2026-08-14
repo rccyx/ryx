@@ -102,10 +102,11 @@ void _exit_on_terminate()
 
 void _terminate_from_match()
 {
-  _exit_on_terminate();
   ryx::run<"ReadFailed">([]() -> std::expected<void, std::errc> {
     return std::unexpected(std::errc::io_error);
-  }).match([] { check(false); }, ryx::on<"ReadFailed">([](auto&) {
+  }).match([] { check(false); }, ryx::on<"ReadFailed">([](const auto& failure) {
+             check(failure.cause == std::errc::io_error);
+             _exit_on_terminate();
              std::terminate();
            }));
 }

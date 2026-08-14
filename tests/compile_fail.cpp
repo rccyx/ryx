@@ -45,6 +45,13 @@ int main()
   static_cast<void>(ryx::run<"First">(stage)
                         .and_then([&](int&) { return ryx::run<"First">(stage); })
                         .resolve());
+#elif defined(DUPLICATE_SIBLING_TAG)
+  static_cast<void>(ryx::run<"First">(stage)
+                        .and_then([&](int&) { return ryx::run<"Child">(stage); })
+                        .and_then([](int value) {
+                          return ryx::run<"Child">(
+                              [value] { return std::expected<int, int>(value); });
+                        }));
 #elif defined(VOID_STAGE_ARITY)
   static_cast<void>(ryx::run<"First">([] { return std::expected<void, bool>{}; })
                         .and_then<"Second">(next)
