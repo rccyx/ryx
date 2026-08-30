@@ -1,0 +1,30 @@
+function(expect_rejection scenario diagnostic)
+  try_compile(compiled
+    SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/rejected_chains.cpp"
+    NO_CACHE
+    COMPILE_DEFINITIONS "-D${scenario}"
+    CMAKE_FLAGS "-DINCLUDE_DIRECTORIES=${PROJECT_SOURCE_DIR}/include"
+    CXX_STANDARD 23
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF
+    OUTPUT_VARIABLE build_log
+  )
+  if(compiled OR NOT build_log MATCHES "${diagnostic}")
+    message(FATAL_ERROR "${scenario} did not fail as expected\n${build_log}")
+  endif()
+endfunction()
+
+foreach(scenario IN ITEMS MISSING_ARM UNKNOWN_ARM DUPLICATE_ARM MISSING_CHILD_ARM)
+  expect_rejection(${scenario} "ryx match requires exactly one on arm per tag")
+endforeach()
+foreach(scenario IN ITEMS DUPLICATE_TAG DUPLICATE_CHILD_TAG DUPLICATE_SIBLING_TAG)
+  expect_rejection(${scenario} "ryx requires unique tags across the chain")
+endforeach()
+foreach(scenario IN ITEMS WRONG_RETURN WRONG_ASYNC_RETURN)
+  expect_rejection(${scenario} "ryx match arms must return the same type")
+endforeach()
+foreach(scenario IN ITEMS VOID_STAGE_ARITY VOID_MATCH_ARITY)
+  expect_rejection(${scenario} "ryx callback after void takes no arguments")
+endforeach()
+expect_rejection(VALUE_STAGE_ARITY "ryx callback must accept the previous value")
+expect_rejection(WRONG_ERROR_TYPE "ryx error handler must accept its tagged failure type")
