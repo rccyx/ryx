@@ -1,0 +1,72 @@
+#include "ryx/ryx.hpp"
+
+#include "await.hpp"
+#include "check.hpp"
+
+#include <expected>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+
+namespace {
+
+constexpr std::string_view THROWN_MESSAGE = "reading from a closed stream";
+
+ryx::task<void> _throw_after_signal(Event& event)
+{
+  co_await event;
+  throw std::runtime_error(std::string(THROWN_MESSAGE));
+}
+
+Run _observe_exception(ryx::task<void> pending, bool& caught)
+{
+  try {
+    co_await std::move(pending);
+  }
+  catch (const std::runtime_error& error) {
+    caught = error.what() == THROWN_MESSAGE;
+  }
+  co_return;
+}
+
+void _check_exception_after_signal(Event& event, ryx::task<void> pending)
+{
+  bool caught = false;
+  const auto run = _observe_exception(std::move(pending), caught);
+  check(static_cast<bool>(event.waiting));
+  check(!caught);
+  event.signal();
+  check(run.done());
+  check(caught);
+}
+
+void _await_rethrows_stage_and_handler_exceptions()
+{
+  Event stage_event;
+  _check_exception_after_signal(
+      stage_event,
+      ryx::run<"ReadFailed">([&]() -> ryx::task<std::expected<void, std::errc>> {
+        co_await _throw_after_signal(stage_event);
+        co_return std::expected<void, std::errc>{};
+      }).match([] { check(false); }, ryx::on<"ReadFailed">([](auto&) {
+                 check(false);
+               })));
+
+  Event handler_event;
+  _check_exception_after_signal(
+      handler_event,
+      ryx::run<"ReadFailed">([]() -> std::expected<void, std::errc> {
+        return std::unexpected(std::errc::io_error);
+      }).match([] { check(false); }, ryx::on<"ReadFailed">([&](auto&) {
+                 return _throw_after_signal(handler_event);
+               })));
+}
+
+} // namespace
+
+int main()
+{
+  _await_rethrows_stage_and_handler_exceptions();
+}
