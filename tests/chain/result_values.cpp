@@ -8,8 +8,11 @@
 #include <concepts>
 #include <cstdlib>
 #include <expected>
+#include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
@@ -96,6 +99,38 @@ void _same_payload_and_cause_types_keep_distinct_branches()
   check(!failure && failure.error() == Code::invalid_argument);
 }
 
+template <class T, class Verify>
+void _check_expected_payload(const T& payload, Verify verify)
+{
+  auto outcome =
+      ryx::run<"StartFailed">([] { return std::expected<void, bool>{}; })
+          .template and_then<"PayloadFailed">(
+              [&payload] { return std::expected<T, bool>(payload); })
+          .template and_then<"VerifyFailed">([verify](T& value) {
+            return std::expected<bool, bool>(std::invoke(verify, value));
+          })
+          .resolve();
+
+  static_assert(std::same_as<typename decltype(outcome)::value_type, bool>);
+  check(outcome && *outcome);
+}
+
+void _preserves_expected_payloads()
+{
+  _check_expected_payload(false, [](bool value) { return !value; });
+  _check_expected_payload(0, [](int value) { return value == 0; });
+  _check_expected_payload(
+      -0.0, [](double value) { return value == 0.0 && std::signbit(value); });
+  _check_expected_payload(std::numeric_limits<double>::quiet_NaN(),
+                          [](double value) { return std::isnan(value); });
+  _check_expected_payload(std::string{},
+                          [](const std::string& value) { return value.empty(); });
+  _check_expected_payload(std::optional<int>{},
+                          [](const std::optional<int>& value) { return !value; });
+  _check_expected_payload(static_cast<int*>(nullptr),
+                          [](const int* value) { return value == nullptr; });
+}
+
 } // namespace
 
 int main()
@@ -112,6 +147,7 @@ int main()
                  [](const auto& value) { return *value == 42; });
   _void_stage_passes_no_argument_and_failure_stops_chain();
   check(_async_void().done());
+  _preserves_expected_payloads();
   _unwraps_payload_before_type_erasure();
   _same_payload_and_cause_types_keep_distinct_branches();
 }

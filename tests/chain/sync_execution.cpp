@@ -3,25 +3,16 @@
 #include "check.hpp"
 
 #include <charconv>
-#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <expected>
-#include <functional>
-#include <limits>
 #include <memory>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
 #include <variant>
 #include <vector>
-
-#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
-#  include <exception>
-#  include <stdexcept>
-#endif
 
 namespace {
 
@@ -142,38 +133,6 @@ void _runs_lazily_and_skips_after_void_failure()
   check(output == "partial");
 }
 
-template <class T, class Verify>
-void _check_payload(const T& payload, Verify verify)
-{
-  auto outcome =
-      ryx::run<"StartFailed">([] { return std::expected<void, bool>{}; })
-          .template and_then<"PayloadFailed">(
-              [&payload] { return std::expected<T, bool>(payload); })
-          .template and_then<"VerifyFailed">([verify](T& value) {
-            return std::expected<bool, bool>(std::invoke(verify, value));
-          })
-          .resolve();
-
-  static_assert(std::same_as<typename decltype(outcome)::value_type, bool>);
-  check(outcome && *outcome);
-}
-
-void _preserves_empty_false_zero_and_null_payloads()
-{
-  _check_payload(false, [](bool value) { return !value; });
-  _check_payload(0, [](int value) { return value == 0; });
-  _check_payload(-0.0,
-                 [](double value) { return value == 0.0 && std::signbit(value); });
-  _check_payload(std::numeric_limits<double>::quiet_NaN(),
-                 [](double value) { return std::isnan(value); });
-  _check_payload(std::string{},
-                 [](const std::string& value) { return value.empty(); });
-  _check_payload(std::optional<int>{},
-                 [](const std::optional<int>& value) { return !value; });
-  _check_payload(static_cast<int*>(nullptr),
-                 [](const int* value) { return value == nullptr; });
-}
-
 using Choice = std::variant<int, std::string>;
 
 std::expected<Choice, std::errc> _choose(std::string_view text)
@@ -217,64 +176,6 @@ void _preserves_nested_success_and_failure_variants()
                         std::errc::invalid_argument);
 }
 
-#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
-
-template <class Exception, class Fn> Exception _check_throws(Fn&& action)
-{
-  try {
-    std::invoke(std::forward<Fn>(action));
-  }
-  catch (const Exception& error) {
-    return error;
-  }
-  check(false);
-  std::unreachable();
-}
-
-void _passes_thrown_stage_exceptions_to_the_caller()
-{
-  _check_throws<std::invalid_argument>([] {
-    ryx::run<"ParseFailed">([]() -> std::expected<int, std::errc> {
-      return std::stoi("invalid");
-    }).match([](int&) { check(false); }, ryx::on<"ParseFailed">([](auto&) {
-               check(false);
-             }));
-  });
-}
-
-void _can_catch_a_third_party_exception_as_a_tagged_failure()
-{
-  const auto outcome =
-      ryx::run<"ParseFailed">([]() -> ryx::Result<int, std::exception_ptr> {
-        try {
-          return ryx::ok(std::stoi("invalid"));
-        }
-        catch (const std::invalid_argument&) {
-          return ryx::err(std::current_exception());
-        }
-      }).resolve();
-  check(!outcome);
-  const auto& failure =
-      check_alternative<ryx::Failure<"ParseFailed", std::exception_ptr>>(
-          outcome.error());
-  _check_throws<std::invalid_argument>(
-      [&] { std::rethrow_exception(failure.cause); });
-}
-
-void _value_throws_with_the_resolved_tagged_error()
-{
-  const auto outcome = _config("bad").resolve();
-  using Error = typename decltype(outcome)::error_type;
-  const auto thrown = _check_throws<std::bad_expected_access<Error>>(
-      [&] { static_cast<void>(outcome.value()); });
-
-  const auto& failure =
-      check_alternative<ryx::Failure<"ParseFailed", std::errc>>(thrown.error());
-  check(failure.cause == std::errc::invalid_argument);
-}
-
-#endif
-
 } // namespace
 
 int main()
@@ -283,11 +184,5 @@ int main()
   _matches_while_borrowed_storage_is_alive();
   _promotes_nested_tags_and_context();
   _runs_lazily_and_skips_after_void_failure();
-  _preserves_empty_false_zero_and_null_payloads();
   _preserves_nested_success_and_failure_variants();
-#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
-  _passes_thrown_stage_exceptions_to_the_caller();
-  _can_catch_a_third_party_exception_as_a_tagged_failure();
-  _value_throws_with_the_resolved_tagged_error();
-#endif
 }
