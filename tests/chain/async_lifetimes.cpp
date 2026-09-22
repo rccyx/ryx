@@ -1,0 +1,164 @@
+#include "ryx/ryx.hpp"
+
+#include "await.hpp"
+#include "check.hpp"
+
+#include <concepts>
+#include <cstddef>
+#include <cstdlib>
+#include <expected>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+
+namespace {
+
+constexpr std::string_view HELD_TEXT = "value held across terminal suspension";
+
+ryx::task<std::expected<std::string_view, bool>> _fetch(Event& event,
+                                                        const std::string& owned)
+{
+  co_await event;
+  co_return std::string_view(owned);
+}
+
+Run _complete(ryx::task<std::size_t> pending, std::optional<std::size_t>& output)
+{
+  output = co_await std::move(pending);
+  co_return;
+}
+
+std::size_t _resume_terminal(Event& event, ryx::task<std::size_t> pending)
+{
+  check(!event.waiting);
+  std::optional<std::size_t> output;
+  const auto run = _complete(std::move(pending), output);
+  check(static_cast<bool>(event.waiting));
+  check(!output);
+  event.signal();
+  check(run.done());
+  if (!output) {
+    std::abort();
+  }
+  return *output;
+}
+
+void _promotes_async_child_and_keeps_parent_storage_alive()
+{
+  Event event;
+  auto pending =
+      ryx::run<"OpenFailed">(
+          [] { return std::expected<std::string, bool>("connection"); })
+          .and_then([&](std::string& owned) {
+            return ryx::run<"FetchFailed">([&] { return _fetch(event, owned); });
+          })
+          .and_then<"ParseFailed">([](std::string_view& text) {
+            check(text == "connection");
+            return std::expected<std::size_t, bool>(text.size());
+          })
+          .match([](std::size_t& size) { return size; },
+                 ryx::on<"OpenFailed">([](auto&) { return std::size_t{0}; }),
+                 ryx::on<"FetchFailed">([](auto&) { return std::size_t{0}; }),
+                 ryx::on<"ParseFailed">([](auto&) { return std::size_t{0}; }));
+
+  check(_resume_terminal(event, std::move(pending)) == 10);
+}
+
+ryx::task<std::size_t> _read_after_signal(Event& event, std::string_view text)
+{
+  co_await event;
+  check(text == HELD_TEXT);
+  co_return text.size();
+}
+
+void _awaits_async_success_before_releasing_values()
+{
+  Event event;
+  auto pending =
+      ryx::run<"ReadFailed">([]() -> ryx::task<std::expected<std::string, bool>> {
+        co_return std::string(HELD_TEXT);
+      })
+          .match(
+              [&](const std::string& text) {
+                return _read_after_signal(event, text);
+              },
+              ryx::on<"ReadFailed">([](auto&) { return std::size_t{0}; }));
+
+  static_assert(std::same_as<decltype(pending), ryx::task<std::size_t>>);
+  check(_resume_terminal(event, std::move(pending)) == HELD_TEXT.size());
+}
+
+void _async_failure_handler_promotes_sync_chain_and_owns_cause()
+{
+  Event event;
+  auto pending = ryx::run<"ReadFailed">([]() -> std::expected<int, std::string> {
+                   return std::unexpected(std::string(HELD_TEXT));
+                 })
+                     .match([](int&) { return std::size_t{0}; },
+                            ryx::on<"ReadFailed">([&](const auto& failure) {
+                              return _read_after_signal(event, failure.cause);
+                            }));
+
+  static_assert(std::same_as<decltype(pending), ryx::task<std::size_t>>);
+  check(_resume_terminal(event, std::move(pending)) == HELD_TEXT.size());
+}
+
+void _async_error_arm_keeps_sync_success_lazy()
+{
+  std::string_view publication;
+  auto pending =
+      ryx::run<"ReadFailed">([&] {
+        publication = "read";
+        return std::expected<std::size_t, bool>(42);
+      })
+          .match(
+              [&](std::size_t rows) {
+                check(publication == "read");
+                publication = "published";
+                return rows;
+              },
+              ryx::on<"ReadFailed">([](const auto&) -> ryx::task<std::size_t> {
+                check(false);
+                co_return 0;
+              }));
+
+  static_assert(std::same_as<decltype(pending), ryx::task<std::size_t>>);
+  check(publication.empty());
+  std::optional<std::size_t> rows;
+  check(_complete(std::move(pending), rows).done());
+  check(rows == 42);
+  check(publication == "published");
+}
+
+void _promotes_sync_prefix_with_immovable_value()
+{
+  auto pending =
+      ryx::run<"CreateFailed">(
+          [] { return std::expected<std::mutex, bool>(std::in_place); })
+          .and_then<"LockFailed">(
+              [](std::mutex& mutex)
+                  -> ryx::task<std::expected<std::size_t, bool>> {
+                const std::scoped_lock lock(mutex);
+                co_return std::size_t{1};
+              })
+          .match([](std::size_t& size) { return size; },
+                 ryx::on<"CreateFailed">([](auto&) { return std::size_t{0}; }),
+                 ryx::on<"LockFailed">([](auto&) { return std::size_t{0}; }));
+
+  std::optional<std::size_t> output;
+  check(_complete(std::move(pending), output).done());
+  check(output == 1);
+}
+
+} // namespace
+
+int main()
+{
+  _promotes_async_child_and_keeps_parent_storage_alive();
+  _awaits_async_success_before_releasing_values();
+  _async_failure_handler_promotes_sync_chain_and_owns_cause();
+  _async_error_arm_keeps_sync_success_lazy();
+  _promotes_sync_prefix_with_immovable_value();
+}
