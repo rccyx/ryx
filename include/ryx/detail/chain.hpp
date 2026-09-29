@@ -64,6 +64,9 @@ public:
   using Value = typename Pipeline::Value;
   using Failures = typename Pipeline::Failures;
   static constexpr bool ASYNC = Pipeline::ASYNC;
+  using Payload =
+      std::conditional_t<std::is_same_v<Value, Slot<void>>, void, Value>;
+  using Outcome = typename Failures::template Outcome<Payload>;
 
 private:
   Pipeline _pipeline;
@@ -92,24 +95,16 @@ public:
     return std::move(*this);
   }
 
-  [[nodiscard]] auto resolve() &&
+  [[nodiscard]] explicit operator Outcome() &&
+    requires(!ASYNC)
   {
-    using T = std::conditional_t<std::is_same_v<Value, Slot<void>>, void, Value>;
-    using Outcome = typename Failures::template Outcome<T>;
+    return _into_outcome();
+  }
 
-    auto success = [](Value& value) -> Outcome {
-      if constexpr (std::is_void_v<T>) {
-        return ok();
-      }
-      else {
-        return Outcome(std::in_place, std::move(value));
-      }
-    };
-
-    auto error = []<class Fault>(Fault& failure) -> Outcome {
-      return Outcome(std::unexpect, std::move(failure));
-    };
-    return _finish<Outcome>(Terminal{success, error});
+  [[nodiscard]] auto operator co_await() &&
+    requires ASYNC
+  {
+    return _into_outcome().operator co_await();
   }
 
   template <class Ok, class... Arms> auto match(Ok ok, Arms... arms) &&
@@ -148,6 +143,23 @@ public:
   }
 
 private:
+  auto _into_outcome()
+  {
+    auto success = [](Value& value) -> Outcome {
+      if constexpr (std::is_void_v<Payload>) {
+        return ok();
+      }
+      else {
+        return Outcome(std::in_place, std::move(value));
+      }
+    };
+
+    auto error = []<class Fault>(Fault& failure) -> Outcome {
+      return Outcome(std::unexpect, std::move(failure));
+    };
+    return _finish<Outcome>(Terminal{success, error});
+  }
+
   template <class Operation> auto _append(Operation operation)
   {
     using Next = Stage<Pipeline, Operation>;
