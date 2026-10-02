@@ -50,24 +50,25 @@ auto _config(std::string_view text)
           [](std::unique_ptr<std::string>& buffer) { return _parse(*buffer); });
 }
 
-void _resolves_to_tagged_result()
+void _converts_to_tagged_result()
 {
   using Outcome =
       ryx::Result<int, std::variant<ryx::Failure<"ReadFailed", ReadError>,
                                     ryx::Failure<"ParseFailed", std::errc>>>;
 
-  auto success = _config("42").resolve();
+  static_assert(std::same_as<decltype(_config("42"))::Outcome, Outcome>);
+  Outcome success(_config("42"));
   static_assert(std::same_as<decltype(success), Outcome>);
   check(success && *success == 42);
 
-  const auto read = _config("").ctx("loading settings").resolve();
+  const Outcome read(_config("").ctx("loading settings"));
   check(!read);
   const auto& read_failure =
       check_alternative<ryx::Failure<"ReadFailed", ReadError>>(read.error());
   check(read_failure.cause == ReadError::empty);
   check(read_failure.ctx == std::vector<std::string>{"loading settings"});
 
-  const auto parse = _config("bad").resolve();
+  const Outcome parse(_config("bad"));
   check(!parse);
   check(check_alternative<ryx::Failure<"ParseFailed", std::errc>>(parse.error())
             .cause == std::errc::invalid_argument);
@@ -129,7 +130,8 @@ void _runs_lazily_and_skips_after_void_failure()
   });
 
   check(output.empty());
-  check(!std::move(plan).resolve());
+  using Outcome = decltype(plan)::Outcome;
+  check(!static_cast<Outcome>(std::move(plan)));
   check(output == "partial");
 }
 
@@ -152,8 +154,7 @@ auto _choice_chain(std::string_view text)
   return ryx::run<"ReadFailed">([text] { return _read(text); })
       .and_then([](const std::unique_ptr<std::string>& input) {
         return ryx::run<"ChoiceFailed">([&input] { return _choose(*input); });
-      })
-      .resolve();
+      });
 }
 
 void _preserves_nested_success_and_failure_variants()
@@ -161,15 +162,15 @@ void _preserves_nested_success_and_failure_variants()
   using ReadFailure = ryx::Failure<"ReadFailed", ReadError>;
   using ChoiceFailure = ryx::Failure<"ChoiceFailed", std::errc>;
   using Outcome = ryx::Result<Choice, std::variant<ReadFailure, ChoiceFailure>>;
-  static_assert(std::same_as<decltype(_choice_chain("")), Outcome>);
+  static_assert(std::same_as<decltype(_choice_chain(""))::Outcome, Outcome>);
 
-  const auto numeric = _choice_chain("0");
-  const auto automatic = _choice_chain("auto");
+  const Outcome numeric(_choice_chain("0"));
+  const Outcome automatic(_choice_chain("auto"));
   check(numeric && check_alternative<int>(*numeric) == 0);
   check(automatic && check_alternative<std::string>(*automatic) == "auto");
 
-  const auto empty = _choice_chain("");
-  const auto invalid = _choice_chain("bad");
+  const Outcome empty(_choice_chain(""));
+  const Outcome invalid(_choice_chain("bad"));
   check(!empty &&
         check_alternative<ReadFailure>(empty.error()).cause == ReadError::empty);
   check(!invalid && check_alternative<ChoiceFailure>(invalid.error()).cause ==
@@ -180,7 +181,7 @@ void _preserves_nested_success_and_failure_variants()
 
 int main()
 {
-  _resolves_to_tagged_result();
+  _converts_to_tagged_result();
   _matches_while_borrowed_storage_is_alive();
   _promotes_nested_tags_and_context();
   _runs_lazily_and_skips_after_void_failure();

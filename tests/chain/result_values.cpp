@@ -38,31 +38,31 @@ template <class T, class Check> void _check_payload(T value, Check verify)
 {
   using Outcome = Result<bool, std::variant<ryx::Failure<"SeedFailed", Code>,
                                             ryx::Failure<"CheckFailed", Code>>>;
-  const auto outcome =
-      ryx::run<"SeedFailed">(
-          [&]() -> Result<T, Code> { return ok(std::move(value)); })
-          .template and_then<"CheckFailed">([&](T& payload) -> Result<bool, Code> {
-            return ok(verify(payload));
-          })
-          .resolve();
-  static_assert(std::same_as<decltype(outcome), const Outcome>);
+  auto plan =
+      ryx::run<"SeedFailed">([&]() -> Result<T, Code> {
+        return ok(std::move(value));
+      }).template and_then<"CheckFailed">([&](T& payload) -> Result<bool, Code> {
+        return ok(verify(payload));
+      });
+  static_assert(std::same_as<typename decltype(plan)::Outcome, Outcome>);
+  const Outcome outcome(std::move(plan));
   check(outcome && *outcome);
 }
 
 void _void_stage_passes_no_argument_and_failure_stops_chain()
 {
   using Failure = ryx::Failure<"NullFailed", std::unique_ptr<int>>;
-  const auto outcome =
+  auto plan =
       ryx::run<"VoidFailed">([]() -> Result<void, Code> { return ok(); })
           .and_then<"NullFailed">([]() -> Result<void, std::unique_ptr<int>> {
             return err(std::make_unique<int>(42));
           })
-          .and_then<"PublishFailed">([]() -> Result<void, Code> { std::abort(); })
-          .resolve();
+          .and_then<"PublishFailed">([]() -> Result<void, Code> { std::abort(); });
   using Outcome =
       Result<void, std::variant<ryx::Failure<"VoidFailed", Code>, Failure,
                                 ryx::Failure<"PublishFailed", Code>>>;
-  static_assert(std::same_as<decltype(outcome), const Outcome>);
+  static_assert(std::same_as<typename decltype(plan)::Outcome, Outcome>);
+  const Outcome outcome(std::move(plan));
   check(!outcome);
   check(*check_alternative<Failure>(outcome.error()).cause == 42);
 }
@@ -74,14 +74,13 @@ ryx::task<Result<void, Code>> _ready()
 
 Run _async_void()
 {
-  auto pending =
-      ryx::run<"ReadyFailed">(_ready)
-          .and_then<"ReadFailed">([]() -> std::expected<int, Code> { return 42; })
-          .resolve();
+  auto pending = ryx::run<"ReadyFailed">(_ready).and_then<"ReadFailed">(
+      []() -> std::expected<int, Code> { return 42; });
   using Outcome = Result<int, std::variant<ryx::Failure<"ReadyFailed", Code>,
                                            ryx::Failure<"ReadFailed", Code>>>;
-  static_assert(std::same_as<decltype(pending), ryx::task<Outcome>>);
+  static_assert(decltype(pending)::ASYNC);
   const auto outcome = co_await std::move(pending);
+  static_assert(std::same_as<decltype(outcome), const Outcome>);
   check(outcome && *outcome == 42);
 }
 
@@ -102,16 +101,16 @@ void _same_payload_and_cause_types_keep_distinct_branches()
 template <class T, class Verify>
 void _check_expected_payload(const T& payload, Verify verify)
 {
-  auto outcome =
-      ryx::run<"StartFailed">([] { return std::expected<void, bool>{}; })
-          .template and_then<"PayloadFailed">(
-              [&payload] { return std::expected<T, bool>(payload); })
-          .template and_then<"VerifyFailed">([verify](T& value) {
-            return std::expected<bool, bool>(std::invoke(verify, value));
-          })
-          .resolve();
+  auto plan = ryx::run<"StartFailed">([] { return std::expected<void, bool>{}; })
+                  .template and_then<"PayloadFailed">(
+                      [&payload] { return std::expected<T, bool>(payload); })
+                  .template and_then<"VerifyFailed">([verify](T& value) {
+                    return std::expected<bool, bool>(std::invoke(verify, value));
+                  });
 
-  static_assert(std::same_as<typename decltype(outcome)::value_type, bool>);
+  using Outcome = typename decltype(plan)::Outcome;
+  static_assert(std::same_as<typename Outcome::value_type, bool>);
+  const Outcome outcome(std::move(plan));
   check(outcome && *outcome);
 }
 
