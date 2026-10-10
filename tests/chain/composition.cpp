@@ -63,11 +63,18 @@ auto _quote(int quantity)
 
 Run _place_order(int quantity, Order& order)
 {
-  auto pending = ryx::run<"OrderFailed">([quantity]() -> ryx::Result<int, Code> {
-                   return ryx::ok(quantity);
-                 })
-                     .and_then(_normalize)
-                     .and_then(_quote)
+  int started = 0;
+  auto prefix =
+      ryx::run<"OrderFailed">([quantity, &started]() -> ryx::Result<int, Code> {
+        ++started;
+        return ryx::ok(quantity);
+      }).and_then(_normalize);
+  check(started == 0);
+
+  auto quoted = std::move(prefix).and_then(_quote);
+  check(started == 0);
+
+  auto pending = std::move(quoted)
                      .and_then([&order](int total) {
                        return ryx::run<"PublishFailed">(
                            [&order, total]() -> ryx::Result<int, Code> {
@@ -75,10 +82,14 @@ Run _place_order(int quantity, Order& order)
                              return ryx::ok(total);
                            });
                      })
-                     .ctx("placing order")
-                     .resolve();
-  static_assert(std::same_as<decltype(pending), ryx::task<OrderOutcome>>);
-  order.outcome.emplace(co_await std::move(pending));
+                     .ctx("placing order");
+  check(started == 0);
+  static_assert(decltype(pending)::ASYNC);
+  static_assert(std::same_as<decltype(pending)::Outcome, OrderOutcome>);
+  auto outcome = co_await std::move(pending);
+  static_assert(std::same_as<decltype(outcome), OrderOutcome>);
+  check(started == 1);
+  order.outcome.emplace(std::move(outcome));
 }
 
 template <ryx::FixedString Tag>

@@ -170,13 +170,12 @@ void _preserves_five_typed_causes_through_nested_steps()
                                     .cause = std::move(network)}}}
   };
 
-  const auto outcome = ryx::run<"ReadSettingsFailed">(
-                           [] { return std::expected<void, std::errc>{}; })
-                           .and_then([error = std::move(error)]() mutable {
-                             return _open_database(std::move(error));
-                           })
-                           .ctx("starting the service")
-                           .resolve();
+  auto plan = ryx::run<"ReadSettingsFailed">(
+                  [] { return std::expected<void, std::errc>{}; })
+                  .and_then([error = std::move(error)]() mutable {
+                    return _open_database(std::move(error));
+                  })
+                  .ctx("starting the service");
 
   using ConnectFailure = ryx::Failure<"ConnectFailed", ServiceError>;
   using Outcome =
@@ -184,7 +183,8 @@ void _preserves_five_typed_causes_through_nested_steps()
                   std::variant<ryx::Failure<"ReadSettingsFailed", std::errc>,
                                ryx::Failure<"DatabaseLookupFailed", std::errc>,
                                ConnectFailure>>;
-  static_assert(std::same_as<decltype(outcome), const Outcome>);
+  static_assert(std::same_as<decltype(plan)::Outcome, Outcome>);
+  const Outcome outcome(std::move(plan));
   check(!outcome);
   const auto& failure = check_alternative<ConnectFailure>(outcome.error());
   check(failure.ctx == std::vector<std::string>{"starting the service",
