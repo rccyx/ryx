@@ -152,6 +152,56 @@ void _promotes_sync_prefix_with_immovable_value()
   check(output == 1);
 }
 
+// The awaiter must own the entire chain while its child is suspended.
+template <class Chain>
+Run _await_chain(Chain chain, std::optional<std::size_t>& output)
+{
+  auto outcome = co_await std::move(chain);
+  check(outcome && *outcome == 10);
+  output = *outcome;
+}
+
+void _direct_await_keeps_intermediate_storage_alive()
+{
+  Event event{};
+  std::optional<std::size_t> output;
+  auto chain =
+      ryx::run<"OpenFailed">(
+          [] { return std::expected<std::string, bool>("connection"); })
+          .and_then([&](std::string& owned) {
+            return ryx::run<"FetchFailed">([&] { return _fetch(event, owned); });
+          })
+          .and_then<"ParseFailed">([](std::string_view& text) {
+            check(text == "connection");
+            return std::expected<std::size_t, bool>(text.size());
+          });
+  check(!event.waiting);
+  const auto run = _await_chain(std::move(chain), output);
+  check(static_cast<bool>(event.waiting));
+  check(!output);
+  event.signal();
+  check(run.done());
+  check(output == 10);
+}
+
+void _discarded_chain_does_not_execute()
+{
+  bool started = false;
+  {
+    auto chain = ryx::run<"StartFailed">([&] {
+                   started = true;
+                   return std::expected<int, bool>(42);
+                 })
+                     .and_then<"AsyncFailed">(
+                         [](int value) -> ryx::task<std::expected<int, bool>> {
+                           co_return value;
+                         });
+    check(!started);
+    static_cast<void>(chain);
+  }
+  check(!started);
+}
+
 } // namespace
 
 int main()
@@ -161,4 +211,6 @@ int main()
   _async_failure_handler_promotes_sync_chain_and_owns_cause();
   _async_error_arm_keeps_sync_success_lazy();
   _promotes_sync_prefix_with_immovable_value();
+  _direct_await_keeps_intermediate_storage_alive();
+  _discarded_chain_does_not_execute();
 }
