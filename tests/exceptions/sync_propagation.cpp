@@ -37,7 +37,7 @@ void _passes_thrown_stage_exceptions_to_the_caller()
 
 void _can_catch_a_third_party_exception_as_a_tagged_failure()
 {
-  const auto outcome =
+  auto plan =
       ryx::run<"ParseFailed">([]() -> ryx::Result<int, std::exception_ptr> {
         try {
           return ryx::ok(std::stoi("invalid"));
@@ -45,7 +45,8 @@ void _can_catch_a_third_party_exception_as_a_tagged_failure()
         catch (const std::invalid_argument&) {
           return ryx::err(std::current_exception());
         }
-      }).resolve();
+      });
+  const decltype(plan)::Outcome outcome(std::move(plan));
   check(!outcome);
   const auto& failure =
       check_alternative<ryx::Failure<"ParseFailed", std::exception_ptr>>(
@@ -54,12 +55,12 @@ void _can_catch_a_third_party_exception_as_a_tagged_failure()
       [&] { std::rethrow_exception(failure.cause); });
 }
 
-void _value_throws_with_the_resolved_tagged_error()
+void _value_throws_with_the_tagged_error()
 {
-  const auto outcome =
-      ryx::run<"ParseFailed">([]() -> ryx::Result<int, std::errc> {
-        return ryx::err(std::errc::invalid_argument);
-      }).resolve();
+  auto plan = ryx::run<"ParseFailed">([]() -> ryx::Result<int, std::errc> {
+    return ryx::err(std::errc::invalid_argument);
+  });
+  const decltype(plan)::Outcome outcome(std::move(plan));
   using Error = typename decltype(outcome)::error_type;
   const auto thrown = _check_throws<std::bad_expected_access<Error>>(
       [&] { static_cast<void>(outcome.value()); });
@@ -75,5 +76,5 @@ int main()
 {
   _passes_thrown_stage_exceptions_to_the_caller();
   _can_catch_a_third_party_exception_as_a_tagged_failure();
-  _value_throws_with_the_resolved_tagged_error();
+  _value_throws_with_the_tagged_error();
 }

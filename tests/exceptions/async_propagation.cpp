@@ -64,9 +64,36 @@ void _await_rethrows_stage_and_handler_exceptions()
                })));
 }
 
+Run _observe_direct_await_exception(Event& event, bool& caught)
+{
+  try {
+    static_cast<void>(co_await ryx::run<"ReadFailed">(
+        [&]() -> ryx::task<std::expected<void, std::errc>> {
+          co_await _throw_after_signal(event);
+          co_return std::expected<void, std::errc>{};
+        }));
+  }
+  catch (const std::runtime_error& error) {
+    caught = error.what() == THROWN_MESSAGE;
+  }
+}
+
+void _direct_await_rethrows_stage_exception()
+{
+  Event event{};
+  bool caught = false;
+  const auto run = _observe_direct_await_exception(event, caught);
+  check(static_cast<bool>(event.waiting));
+  check(!caught);
+  event.signal();
+  check(run.done());
+  check(caught);
+}
+
 } // namespace
 
 int main()
 {
   _await_rethrows_stage_and_handler_exceptions();
+  _direct_await_rethrows_stage_exception();
 }
