@@ -69,7 +69,7 @@ template <class... Entries> struct Tags
 
 template <FixedString Tag, class Fn> struct Arm
 {
-  Fn fn;
+  [[no_unique_address]] Fn fn;
 
   static constexpr std::string_view tag() noexcept
   {
@@ -97,7 +97,7 @@ template <class Success, class Error> struct Terminal
   Error error;
 };
 
-template <class Success, class Error> struct Route
+template <class Success, class Error, bool AsyncTerminal = false> struct Route
 {
   Success success;
   Error& error;
