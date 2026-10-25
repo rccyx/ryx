@@ -6,11 +6,54 @@
 #include "ryx/result.hpp"
 #include "ryx/task.hpp"
 
+#include <coroutine>
 #include <expected>
+#include <functional>
 #include <type_traits>
 #include <utility>
 
 namespace ryx::detail {
+
+template <class T> struct Completion
+{
+  using Value = T;
+  static constexpr bool ASYNC = false;
+};
+
+template <class T> struct Completion<task<T>>
+{
+  using Value = T;
+  static constexpr bool ASYNC = true;
+};
+
+template <class T> using CompletionOf = Completion<std::remove_cvref_t<T>>;
+
+template <class Fn> struct ReadyCall
+{
+  [[no_unique_address]] Fn fn;
+
+  [[nodiscard]] bool await_ready() const noexcept
+  {
+    return true;
+  }
+  void await_suspend([[maybe_unused]] std::coroutine_handle<> frame) const noexcept
+  {
+  }
+  decltype(auto) await_resume()
+  {
+    return std::invoke(fn);
+  }
+};
+
+template <class Fn> auto _await_call(Fn fn)
+{
+  if constexpr (CompletionOf<std::invoke_result_t<Fn&>>::ASYNC) {
+    return std::invoke(fn);
+  }
+  else {
+    return ReadyCall<Fn>{std::move(fn)};
+  }
+}
 
 template <class T> struct StageOutput;
 
@@ -42,10 +85,10 @@ struct Start
     return route.success(UNIT);
   }
 
-  template <class R, class Pass, class Error>
-  task<R> async(Route<Pass, Error> route)
+  template <class R, bool AsyncTerminal, class Pass, class Error>
+  auto bind_async(Pass pass, [[maybe_unused]] Error& error)
   {
-    return route.success(UNIT);
+    return pass;
   }
 };
 
@@ -59,57 +102,37 @@ template <FixedString Tag, class Fn, class Input> struct Tagged
   using Failures = Tags<Fault>;
   static constexpr bool ASYNC = Output::ASYNC;
 
-  Fn fn;
+  [[no_unique_address]] Fn fn;
 
   template <class R, class Pass, class Error>
   R sync(Input& input, Route<Pass, Error> route)
   {
     auto outcome = _invoke(fn, input);
-    return _dispatch<R, false>(outcome, route);
-  }
-
-  template <class R, class Pass, class Error>
-  task<R> async(Input& input, Route<Pass, Error> route)
-  {
-    if constexpr (ASYNC) {
-      auto outcome = co_await _invoke(fn, input);
-      co_return co_await _dispatch<R, true>(outcome, route);
-    }
-    else {
-      auto outcome = _invoke(fn, input);
-      co_return co_await _dispatch<R, true>(outcome, route);
-    }
-  }
-
-private:
-  template <class R, bool Async, class Outcome, class Pass, class Error>
-  static auto _dispatch(Outcome& outcome, Route<Pass, Error>& route)
-      -> std::conditional_t<Async, task<R>, R>
-  {
     if (outcome) {
       return route.success(_value<Payload>(outcome));
     }
-
-    if constexpr (Async) {
-      return _await_failure<R>(outcome, route.error);
-    }
-    else {
-      auto failure = _failure(outcome);
-      return route.error(failure);
-    }
+    auto failure = _failure(outcome);
+    return route.error(failure);
   }
 
+  template <class R, class Pass, class Error, bool AsyncTerminal>
+  task<R> async(Input& input, Route<Pass, Error, AsyncTerminal> route)
+  {
+    auto outcome = co_await _await_call([&] { return _invoke(fn, input); });
+    if (outcome) {
+      co_return co_await _await_call([&]() -> decltype(auto) {
+        return route.success(_value<Payload>(outcome));
+      });
+    }
+    auto failure = _failure(outcome);
+    co_return co_await _await_call(
+        [&]() -> decltype(auto) { return route.error(failure); });
+  }
+
+private:
   template <class Outcome> static Fault _failure(Outcome& outcome)
   {
     return {.cause = std::move(outcome).error(), .ctx = {}};
-  }
-
-  template <class R, class Outcome, class Error>
-  static task<R> _await_failure(Outcome& outcome, Error& error)
-  {
-    // the failure must outlive a suspending handler
-    auto failure = _failure(outcome);
-    co_return co_await error(failure);
   }
 };
 
@@ -120,7 +143,7 @@ template <class Fn, class Input> struct Nested
   using Failures = typename Child::Failures;
   static constexpr bool ASYNC = Child::ASYNC;
 
-  Fn fn;
+  [[no_unique_address]] Fn fn;
 
   template <class R, class Pass, class Error>
   R sync(Input& input, Route<Pass, Error> route)
@@ -129,8 +152,8 @@ template <class Fn, class Input> struct Nested
     return child.template execute_sync<R>(std::move(route));
   }
 
-  template <class R, class Pass, class Error>
-  task<R> async(Input& input, Route<Pass, Error> route)
+  template <class R, class Pass, class Error, bool AsyncTerminal>
+  task<R> async(Input& input, Route<Pass, Error, AsyncTerminal> route)
   {
     auto child = _invoke(fn, input);
     co_return co_await child.template execute_async<R>(std::move(route));
@@ -145,8 +168,8 @@ template <class Previous, class Operation> struct Stage
       decltype(Previous::Failures::append(typename Operation::Failures{}));
   static constexpr bool ASYNC = Previous::ASYNC || Operation::ASYNC;
 
-  Previous previous;
-  Operation operation;
+  [[no_unique_address]] Previous previous;
+  [[no_unique_address]] Operation operation;
 
   template <class R, class Pass, class Error> R sync(Route<Pass, Error> route)
   {
@@ -157,13 +180,23 @@ template <class Previous, class Operation> struct Stage
     return previous.template sync<R>(Route{next, route.error});
   }
 
-  template <class R, class Pass, class Error>
-  task<R> async(Route<Pass, Error> route)
+  template <class R, bool AsyncTerminal, class Pass, class Error>
+  auto bind_async(Pass pass, Error& error)
   {
-    auto next = [&](Input& input) {
-      return operation.template async<R>(input, std::move(route));
+    auto next = [this, &error, tail = std::move(pass)](Input& input) mutable {
+      // the executor keeps the suffix alive across suspension
+      const Route<decltype(std::ref(tail)), Error, AsyncTerminal> route{
+          std::ref(tail), error};
+      if constexpr (Operation::ASYNC || AsyncTerminal ||
+                    CompletionOf<std::invoke_result_t<Pass&, Value&>>::ASYNC)
+      {
+        return operation.template async<R>(input, route);
+      }
+      else {
+        return operation.template sync<R>(input, route);
+      }
     };
-    co_return co_await previous.template async<R>(Route{next, route.error});
+    return previous.template bind_async<R, AsyncTerminal>(std::move(next), error);
   }
 };
 
