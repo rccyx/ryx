@@ -10,6 +10,7 @@
 #include <concepts>
 #include <expected>
 #include <functional>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -17,20 +18,6 @@
 #include <vector>
 
 namespace ryx::detail {
-
-template <class T> struct Completion
-{
-  using Value = T;
-  static constexpr bool ASYNC = false;
-};
-
-template <class T> struct Completion<task<T>>
-{
-  using Value = T;
-  static constexpr bool ASYNC = true;
-};
-
-template <class T> using CompletionOf = Completion<std::remove_cvref_t<T>>;
 
 template <class Success, class... Errors> struct MatchOutput
 {
@@ -46,18 +33,6 @@ auto _match_output(Tags<Faults...>)
     -> MatchOutput<decltype(_invoke(std::declval<Ok&>(), std::declval<Input&>())),
                    std::invoke_result_t<Dispatch&, Faults&>...>;
 
-template <class Fn, class Input>
-auto _await_handler(Fn& fn, Input& input)
-    -> task<typename CompletionOf<std::invoke_result_t<Fn&, Input&>>::Value>
-{
-  if constexpr (CompletionOf<std::invoke_result_t<Fn&, Input&>>::ASYNC) {
-    co_return co_await std::invoke(fn, input);
-  }
-  else {
-    co_return std::invoke(fn, input);
-  }
-}
-
 template <class Pipeline> class Chain
 {
 public:
@@ -69,7 +44,7 @@ public:
   using Outcome = typename Failures::template Outcome<Payload>;
 
 private:
-  Pipeline _pipeline;
+  [[no_unique_address]] Pipeline _pipeline;
   std::vector<std::string> _ctx;
 
 public:
@@ -134,12 +109,11 @@ public:
     return _pipeline.template sync<R>(Route{std::move(route.success), error});
   }
 
-  template <class R, class Pass, class Error>
-  task<R> execute_async(Route<Pass, Error> route)
+  template <class R, class Pass, class Error, bool AsyncTerminal>
+  task<R> execute_async(Route<Pass, Error, AsyncTerminal> route)
   {
-    auto error = _attach_ctx(route.error);
-    co_return co_await _pipeline.template async<R>(
-        Route{std::move(route.success), error});
+    return _execute_async<R, AsyncTerminal, Chain&>(
+        *this, Terminal{std::move(route.success), std::ref(route.error)});
   }
 
 private:
@@ -170,7 +144,17 @@ private:
   template <class Error> auto _attach_ctx(Error& error)
   {
     return [this, &error](auto& failure) -> decltype(auto) {
-      failure.ctx.insert(failure.ctx.begin(), _ctx.begin(), _ctx.end());
+      if (_ctx.empty()) {
+        return error(failure);
+      }
+      if (failure.ctx.empty()) {
+        failure.ctx = std::move(_ctx);
+      }
+      else {
+        failure.ctx.insert(failure.ctx.begin(),
+                           std::make_move_iterator(_ctx.begin()),
+                           std::make_move_iterator(_ctx.end()));
+      }
       return error(failure);
     };
   }
@@ -179,23 +163,21 @@ private:
   auto _finish(Terminal<Success, Error> terminal)
   {
     if constexpr (ASYNC || AsyncHandlers) {
-      return _finish_async<R>(std::move(*this), std::move(terminal));
+      return _execute_async<R, AsyncHandlers, Chain>(std::move(*this),
+                                                     std::move(terminal));
     }
     else {
       return execute_sync<R>(Route{std::move(terminal.success), terminal.error});
     }
   }
 
-  template <class R, class Success, class Error>
-  static task<R> _finish_async(Chain chain, Terminal<Success, Error> terminal)
+  template <class R, bool AsyncHandlers, class Self, class Success, class Error>
+  static task<R> _execute_async(Self chain, Terminal<Success, Error> terminal)
   {
-    auto success = [&terminal](Value& value) {
-      return _await_handler(terminal.success, value);
-    };
-    auto error = [&terminal](auto& failure) {
-      return _await_handler(terminal.error, failure);
-    };
-    co_return co_await chain.template execute_async<R>(Route{success, error});
+    auto error = chain._attach_ctx(terminal.error);
+    auto path = chain._pipeline.template bind_async<R, AsyncHandlers>(
+        std::move(terminal.success), error);
+    co_return co_await path(UNIT);
   }
 };
 
