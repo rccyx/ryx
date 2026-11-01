@@ -15,6 +15,23 @@
 
 namespace {
 
+struct Tracked
+{
+  int& alive;
+
+  explicit Tracked(int& count)
+      : alive(count)
+  {
+    ++alive;
+  }
+  Tracked(const Tracked&) = delete;
+  Tracked& operator=(const Tracked&) = delete;
+  ~Tracked()
+  {
+    --alive;
+  }
+};
+
 constexpr std::string_view HELD_TEXT = "value held across terminal suspension";
 
 ryx::task<std::expected<std::string_view, bool>> _fetch(Event& event,
@@ -152,12 +169,12 @@ void _promotes_sync_prefix_with_immovable_value()
   check(output == 1);
 }
 
-// The awaiter must own the entire chain while its child is suspended.
+// the awaiter must own the entire chain while its child is suspended.
 template <class Chain>
 Run _await_chain(Chain chain, std::optional<std::size_t>& output)
 {
   auto outcome = co_await std::move(chain);
-  check(outcome && *outcome == 10);
+  check(static_cast<bool>(outcome));
   output = *outcome;
 }
 
@@ -202,6 +219,75 @@ void _discarded_chain_does_not_execute()
   check(!started);
 }
 
+void _cancels_between_async_boundaries()
+{
+  Event first{};
+  Event second{};
+  int alive = 0;
+  bool suffix = false;
+  std::optional<std::size_t> output;
+  auto chain = ryx::run<"OwnerFailed">([&] {
+                 return std::expected<Tracked, bool>(std::in_place, alive);
+               })
+                   .and_then<"FirstFailed">(
+                       [&](Tracked& owner) -> ryx::task<std::expected<int, bool>> {
+                         check(owner.alive == 1);
+                         co_await first;
+                         check(owner.alive == 1);
+                         co_return 2;
+                       })
+                   .and_then<"SecondFailed">(
+                       [&](int& value) -> ryx::task<std::expected<int, bool>> {
+                         check(value == 2 && alive == 1);
+                         co_await second;
+                         co_return value + 1;
+                       })
+                   .and_then<"SuffixFailed">([&](int value) {
+                     suffix = true;
+                     return std::expected<std::size_t, bool>(
+                         static_cast<std::size_t>(value));
+                   });
+  check(alive == 0 && !first.waiting && !second.waiting);
+  {
+    const auto run = _await_chain(std::move(chain), output);
+    check(alive == 1 && static_cast<bool>(first.waiting));
+    first.signal();
+    check(!first.waiting && static_cast<bool>(second.waiting));
+    check(!run.done() && alive == 1 && !suffix && !output);
+  }
+  check(alive == 0 && !second.waiting && !suffix && !output);
+}
+
+void _sync_suffix_retains_immovable_value_after_async()
+{
+  Event event{};
+  int alive = 0;
+  const auto fail = [](const auto&) {
+    return std::size_t{0};
+  };
+  auto pending =
+      ryx::run<"FetchFailed">([&]() -> ryx::task<std::expected<int, bool>> {
+        co_await event;
+        co_return 42;
+      })
+          .and_then<"OwnerFailed">([&](int value) {
+            check(value == 42);
+            return std::expected<Tracked, bool>(std::in_place, alive);
+          })
+          .and_then<"BorrowFailed">([](Tracked& value) {
+            return std::expected<const int*, bool>(&value.alive);
+          })
+          .match(
+              [](const int* count) {
+                check(*count == 1);
+                return std::size_t{42};
+              },
+              ryx::on<"FetchFailed">(fail), ryx::on<"OwnerFailed">(fail),
+              ryx::on<"BorrowFailed">(fail));
+  check(_resume_terminal(event, std::move(pending)) == 42);
+  check(alive == 0);
+}
+
 } // namespace
 
 int main()
@@ -213,4 +299,6 @@ int main()
   _promotes_sync_prefix_with_immovable_value();
   _direct_await_keeps_intermediate_storage_alive();
   _discarded_chain_does_not_execute();
+  _cancels_between_async_boundaries();
+  _sync_suffix_retains_immovable_value_after_async();
 }
