@@ -1,0 +1,134 @@
+GCC 14.2.0 final validation; sanitizer builds use GCC with -fno-pie/-no-pie in this container.
+
+=== test ===
+Test project /tmp/ryx-perf-test
+      Start  1: ryx_chain_sync_execution
+ 1/13 Test  #1: ryx_chain_sync_execution ..........   Passed    0.00 sec
+      Start  2: ryx_chain_async_execution
+ 2/13 Test  #2: ryx_chain_async_execution .........   Passed    0.00 sec
+      Start  3: ryx_chain_async_lifetimes
+ 3/13 Test  #3: ryx_chain_async_lifetimes .........   Passed    0.00 sec
+      Start  4: ryx_chain_composition
+ 4/13 Test  #4: ryx_chain_composition .............   Passed    0.00 sec
+      Start  5: ryx_chain_failure_context
+ 5/13 Test  #5: ryx_chain_failure_context .........   Passed    0.00 sec
+      Start  6: ryx_chain_result_values
+ 6/13 Test  #6: ryx_chain_result_values ...........   Passed    0.00 sec
+      Start  7: ryx_task_lifecycle
+ 7/13 Test  #7: ryx_task_lifecycle ................   Passed    0.00 sec
+      Start  8: ryx_task_await_consumed
+ 8/13 Test  #8: ryx_task_await_consumed ...........   Passed    0.01 sec
+      Start  9: ryx_task_terminate_from_match
+ 9/13 Test  #9: ryx_task_terminate_from_match .....   Passed    0.01 sec
+      Start 10: ryx_exception_sync_propagation
+10/13 Test #10: ryx_exception_sync_propagation ....   Passed    0.00 sec
+      Start 11: ryx_exception_async_propagation
+11/13 Test #11: ryx_exception_async_propagation ...   Passed    0.00 sec
+      Start 12: ryx_exception_boundary_failure
+12/13 Test #12: ryx_exception_boundary_failure ....   Passed    0.02 sec
+      Start 13: ryx_exception_boundary_success
+13/13 Test #13: ryx_exception_boundary_success ....   Passed    0.02 sec
+
+100% tests passed, 0 tests failed out of 13
+
+Total Test time (real) =   0.07 sec
+
+=== nx ===
+Test project /tmp/ryx-perf-nx
+    Start 1: ryx_chain_sync_execution
+1/9 Test #1: ryx_chain_sync_execution .........   Passed    0.00 sec
+    Start 2: ryx_chain_async_execution
+2/9 Test #2: ryx_chain_async_execution ........   Passed    0.00 sec
+    Start 3: ryx_chain_async_lifetimes
+3/9 Test #3: ryx_chain_async_lifetimes ........   Passed    0.00 sec
+    Start 4: ryx_chain_composition
+4/9 Test #4: ryx_chain_composition ............   Passed    0.00 sec
+    Start 5: ryx_chain_failure_context
+5/9 Test #5: ryx_chain_failure_context ........   Passed    0.00 sec
+    Start 6: ryx_chain_result_values
+6/9 Test #6: ryx_chain_result_values ..........   Passed    0.00 sec
+    Start 7: ryx_task_lifecycle
+7/9 Test #7: ryx_task_lifecycle ...............   Passed    0.00 sec
+    Start 8: ryx_task_await_consumed
+8/9 Test #8: ryx_task_await_consumed ..........   Passed    0.01 sec
+    Start 9: ryx_task_terminate_from_match
+9/9 Test #9: ryx_task_terminate_from_match ....   Passed    0.01 sec
+
+100% tests passed, 0 tests failed out of 9
+
+Total Test time (real) =   0.04 sec
+
+=== address ===
+Test project /tmp/ryx-perf-address
+      Start  1: ryx_chain_sync_execution
+ 1/13 Test  #1: ryx_chain_sync_execution ..........   Passed    0.01 sec
+      Start  2: ryx_chain_async_execution
+ 2/13 Test  #2: ryx_chain_async_execution .........   Passed    0.01 sec
+      Start  3: ryx_chain_async_lifetimes
+ 3/13 Test  #3: ryx_chain_async_lifetimes .........   Passed    0.01 sec
+      Start  4: ryx_chain_composition
+ 4/13 Test  #4: ryx_chain_composition .............   Passed    0.01 sec
+      Start  5: ryx_chain_failure_context
+ 5/13 Test  #5: ryx_chain_failure_context .........   Passed    0.01 sec
+      Start  6: ryx_chain_result_values
+ 6/13 Test  #6: ryx_chain_result_values ...........   Passed    0.01 sec
+      Start  7: ryx_task_lifecycle
+ 7/13 Test  #7: ryx_task_lifecycle ................   Passed    0.01 sec
+      Start  8: ryx_task_await_consumed
+ 8/13 Test  #8: ryx_task_await_consumed ...........   Passed    0.01 sec
+      Start  9: ryx_task_terminate_from_match
+ 9/13 Test  #9: ryx_task_terminate_from_match .....   Passed    0.01 sec
+      Start 10: ryx_exception_sync_propagation
+10/13 Test #10: ryx_exception_sync_propagation ....   Passed    0.01 sec
+      Start 11: ryx_exception_async_propagation
+11/13 Test #11: ryx_exception_async_propagation ...   Passed    0.01 sec
+      Start 12: ryx_exception_boundary_failure
+12/13 Test #12: ryx_exception_boundary_failure ....   Passed    0.01 sec
+      Start 13: ryx_exception_boundary_success
+13/13 Test #13: ryx_exception_boundary_success ....   Passed    0.01 sec
+
+100% tests passed, 0 tests failed out of 13
+
+Total Test time (real) =   0.11 sec
+
+=== undefined ===
+Test project /tmp/ryx-perf-undefined
+      Start  1: ryx_chain_sync_execution
+ 1/13 Test  #1: ryx_chain_sync_execution ..........   Passed    0.00 sec
+      Start  2: ryx_chain_async_execution
+ 2/13 Test  #2: ryx_chain_async_execution .........   Passed    0.00 sec
+      Start  3: ryx_chain_async_lifetimes
+ 3/13 Test  #3: ryx_chain_async_lifetimes .........   Passed    0.00 sec
+      Start  4: ryx_chain_composition
+ 4/13 Test  #4: ryx_chain_composition .............   Passed    0.00 sec
+      Start  5: ryx_chain_failure_context
+ 5/13 Test  #5: ryx_chain_failure_context .........   Passed    0.00 sec
+      Start  6: ryx_chain_result_values
+ 6/13 Test  #6: ryx_chain_result_values ...........   Passed    0.00 sec
+      Start  7: ryx_task_lifecycle
+ 7/13 Test  #7: ryx_task_lifecycle ................   Passed    0.00 sec
+      Start  8: ryx_task_await_consumed
+ 8/13 Test  #8: ryx_task_await_consumed ...........   Passed    0.01 sec
+      Start  9: ryx_task_terminate_from_match
+ 9/13 Test  #9: ryx_task_terminate_from_match .....   Passed    0.01 sec
+      Start 10: ryx_exception_sync_propagation
+10/13 Test #10: ryx_exception_sync_propagation ....   Passed    0.00 sec
+      Start 11: ryx_exception_async_propagation
+11/13 Test #11: ryx_exception_async_propagation ...   Passed    0.00 sec
+      Start 12: ryx_exception_boundary_failure
+12/13 Test #12: ryx_exception_boundary_failure ....   Passed    0.01 sec
+      Start 13: ryx_exception_boundary_success
+13/13 Test #13: ryx_exception_boundary_success ....   Passed    0.01 sec
+
+100% tests passed, 0 tests failed out of 13
+
+Total Test time (real) =   0.07 sec
+
+=== Compile-time rejection checks ===
+-- Configuring done (6.1s)
+-- Generating done (0.0s)
+-- Build files have been written to: /tmp/ryx-perf-test
+
+line limits and include boundaries pass (21 C++ files)
+allocation bounds passed (28 cases)
+clang-format, clang-tidy and cppcheck not available; Clang build not verified.
