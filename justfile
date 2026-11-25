@@ -50,3 +50,28 @@ cpp_sources := "find include tests -type f \\( -name '*.cpp' -o -name '*.hpp' \\
 
 @clean:
 	cmake -E rm -rf build compile_commands.json
+
+@_bench-build mode:
+	mkdir -p build/bench
+	flags=(); sources=(benchmarks/bench.cpp); \
+	case "{{mode}}" in \
+		allocations) flags+=(-DRYX_COUNT_ALLOCATIONS); sources+=(benchmarks/support/allocations.cpp) ;; \
+		sync-probe) sources=(benchmarks/diagnostics/sync_probe.cpp) ;; \
+	esac; \
+	"${CXX:-c++}" -std=c++23 -O3 -DNDEBUG "${flags[@]}" \
+		-I"${RYX_BENCH_INCLUDE:-include}" -Ibenchmarks/support -Itests/support \
+		"${sources[@]}" benchmarks/support/operations.cpp -o "build/bench/{{mode}}"
+
+@bench iterations="100000": (_bench-build "timing") (_bench-build "allocations")
+	build/bench/timing {{iterations}}
+	build/bench/allocations
+	build/bench/timing --sizes
+
+@bench-check: (_bench-build "allocations")
+	build/bench/allocations --check >/dev/null
+
+@bench-size *args:
+	python3 benchmarks/size.py {{args}}
+
+@bench-sync iterations="1000000": (_bench-build "sync-probe")
+	build/bench/sync-probe {{iterations}}
