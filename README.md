@@ -192,9 +192,9 @@ ryx attaches the tag to the original error. A parse failure in this example has 
 
 ## Run the chain
 
-Use `.resolve()` when you want to give the caller the outcome. Use the exhaustive `.match()` when you want to handle the outcome where you run it. Either call executes a synchronous chain. An async one returns a task and starts when you await it.
+Return a chain directly to keep composing it. Use `.match()` to handle the outcome, explicitly construct a synchronous chain's `Outcome`, or await an asynchronous chain directly.
 
-### Return the outcome with `.resolve()`
+### Return a materialized outcome
 
 ```cpp
 #include <variant>
@@ -205,7 +205,7 @@ using ConfigPort = ryx::Result<
 
 ConfigPort load_port(std::string_view path)
 {
-  return config_port_chain(path).resolve();
+  return ConfigPort(config_port_chain(path));
 }
 ```
 
@@ -225,7 +225,7 @@ int config_status(std::string_view path)
 
 The first callable handles success. The `ryx::on<"Tag">(fn)` calls supply one handler per failure tag. Exactly one handler runs and its return value becomes the result of `.match()`, so the handlers must agree on a return type. Here that's `int`. The success handler receives the port as an lvalue, or no argument if the chain succeeds with `void`. On failure the chosen handler receives the tagged error as an lvalue and can use its cause to decide what to return.
 
-For a named chain, you use `std::move(chain)` to extend or run it. The chain stores its callables by value and keeps intermediate results alive through the final handler, including across suspension. You need to keep anything they capture by reference alive until execution finishes. If a `std::string_view` points into an intermediate result, return an owned string so the caller can use it after the chain finishes.
+For a named chain, use `std::move(chain)` to extend or run it. The chain stores its callables by value and keeps intermediate results alive through the final handler, including across suspension. You need to keep anything they capture by reference alive until execution finishes. If a `std::string_view` points into an intermediate result, return an owned string so the caller can use it after the chain finishes.
 
 ## Write a stage
 
@@ -281,9 +281,9 @@ The composed chain can fail with `"ConfigPathFailed"`, `"ReadFailed"`, or `"Pars
 
 ## Mixing sync and async
 
-A coroutine stage returns `ryx::task<ryx::Result<T, E>>` or `ryx::task<std::expected<T, E>>`. An async stage or child promotes the entire chain. Awaiting its terminal starts the work, including the synchronous prefix. Execution remains sequential.
+A coroutine stage returns `ryx::task<ryx::Result<T, E>>` or `ryx::task<std::expected<T, E>>`. An async stage or child promotes the entire chain. Awaiting the chain or its match task starts the work, including the synchronous prefix. Execution remains sequential.
 
-- An async `.resolve()` returns a `ryx::task` containing the same typed `Result` a sync chain would return.
+- `co_await chain` produces the same typed `Result` that a synchronous chain can explicitly convert to. Await a named chain with `co_await std::move(chain)`.
 - An async `.match()` returns a `ryx::task<R>`. Each handler can return `R` or `ryx::task<R>`. A single task-returning handler makes the match lazy, even when all stages and the selected handler are synchronous.
 
 ```cpp
@@ -324,10 +324,11 @@ Catch the specific exception at the call site and return `ryx::err(std::current_
 #include <cstdint>
 #include <exception>
 #include <filesystem>
+#include <utility>
 
 auto config_size(const std::filesystem::path& path)
 {
-  return ryx::run<"ConfigSizeFailed">(
+  auto chain = ryx::run<"ConfigSizeFailed">(
              [&path]() -> ryx::Result<std::uintmax_t, std::exception_ptr> {
                try {
                  return ryx::ok(std::filesystem::file_size(path));
@@ -336,8 +337,8 @@ auto config_size(const std::filesystem::path& path)
                  return ryx::err(std::current_exception());
                }
              })
-      .ctx("reading configuration")
-      .resolve();
+      .ctx("reading configuration");
+  return decltype(chain)::Outcome(std::move(chain));
 }
 ```
 
@@ -361,6 +362,10 @@ QueryFailed: could not load invoices
 ## Using ryx in a project
 
 Include `<ryx/ryx.hpp>` and compile with a C++23 compiler and standard library. Point the compiler at the checkout's `include/` directory or add the checkout with CMake's `add_subdirectory` and link `ryx::ryx`.
+
+## Performance
+
+Run `just bench` for timing, allocations and object sizes. See the [benchmark commands](benchmarks/README.md) for the workload matrix and footprint probe.
 
 ## License
 
