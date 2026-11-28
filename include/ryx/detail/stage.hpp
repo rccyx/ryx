@@ -1,14 +1,14 @@
 #ifndef RYX_DETAIL_STAGE_HPP
 #define RYX_DETAIL_STAGE_HPP
 
+#include "ryx/detail/context.hpp"
 #include "ryx/detail/dispatch.hpp"
 #include "ryx/failure.hpp"
 #include "ryx/result.hpp"
 #include "ryx/task.hpp"
 
-#include <coroutine>
+#include <cstddef>
 #include <expected>
-#include <functional>
 #include <type_traits>
 #include <utility>
 
@@ -27,33 +27,6 @@ template <class T> struct Completion<task<T>>
 };
 
 template <class T> using CompletionOf = Completion<std::remove_cvref_t<T>>;
-
-template <class Fn> struct ReadyCall
-{
-  [[no_unique_address]] Fn fn;
-
-  [[nodiscard]] bool await_ready() const noexcept
-  {
-    return true;
-  }
-  void await_suspend([[maybe_unused]] std::coroutine_handle<> frame) const noexcept
-  {
-  }
-  decltype(auto) await_resume()
-  {
-    return std::invoke(fn);
-  }
-};
-
-template <class Fn> auto _await_call(Fn fn)
-{
-  if constexpr (CompletionOf<std::invoke_result_t<Fn&>>::ASYNC) {
-    return std::invoke(fn);
-  }
-  else {
-    return ReadyCall<Fn>{std::move(fn)};
-  }
-}
 
 template <class T> struct StageOutput;
 
@@ -80,16 +53,7 @@ struct Start
   using Failures = Tags<>;
   static constexpr bool ASYNC = false;
 
-  template <class R, class Pass, class Error> R sync(Route<Pass, Error> route)
-  {
-    return route.success(UNIT);
-  }
-
-  template <class R, bool AsyncTerminal, class Pass, class Error>
-  auto bind_async(Pass pass, [[maybe_unused]] Error& error)
-  {
-    return pass;
-  }
+  static constexpr std::size_t COUNT = 0;
 };
 
 template <FixedString Tag, class Fn, class Input> struct Tagged
@@ -101,38 +65,14 @@ template <FixedString Tag, class Fn, class Input> struct Tagged
   using Fault = Failure<Tag, typename Output::Error>;
   using Failures = Tags<Fault>;
   static constexpr bool ASYNC = Output::ASYNC;
+  static constexpr bool NESTED = false;
 
   [[no_unique_address]] Fn fn;
 
-  template <class R, class Pass, class Error>
-  R sync(Input& input, Route<Pass, Error> route)
+  template <class Outcome>
+  static Fault failure(Outcome& outcome, const Context* context)
   {
-    auto outcome = _invoke(fn, input);
-    if (outcome) {
-      return route.success(_value<Payload>(outcome));
-    }
-    auto failure = _failure(outcome);
-    return route.error(failure);
-  }
-
-  template <class R, class Pass, class Error, bool AsyncTerminal>
-  task<R> async(Input& input, Route<Pass, Error, AsyncTerminal> route)
-  {
-    auto outcome = co_await _await_call([&] { return _invoke(fn, input); });
-    if (outcome) {
-      co_return co_await _await_call([&]() -> decltype(auto) {
-        return route.success(_value<Payload>(outcome));
-      });
-    }
-    auto failure = _failure(outcome);
-    co_return co_await _await_call(
-        [&]() -> decltype(auto) { return route.error(failure); });
-  }
-
-private:
-  template <class Outcome> static Fault _failure(Outcome& outcome)
-  {
-    return {.cause = std::move(outcome).error(), .ctx = {}};
+    return {.cause = std::move(outcome).error(), .ctx = _collect_context(context)};
   }
 };
 
@@ -142,22 +82,9 @@ template <class Fn, class Input> struct Nested
   using Value = typename Child::Value;
   using Failures = typename Child::Failures;
   static constexpr bool ASYNC = Child::ASYNC;
+  static constexpr bool NESTED = true;
 
   [[no_unique_address]] Fn fn;
-
-  template <class R, class Pass, class Error>
-  R sync(Input& input, Route<Pass, Error> route)
-  {
-    auto child = _invoke(fn, input);
-    return child.template execute_sync<R>(std::move(route));
-  }
-
-  template <class R, class Pass, class Error, bool AsyncTerminal>
-  task<R> async(Input& input, Route<Pass, Error, AsyncTerminal> route)
-  {
-    auto child = _invoke(fn, input);
-    co_return co_await child.template execute_async<R>(std::move(route));
-  }
 };
 
 template <class Previous, class Operation> struct Stage
@@ -167,36 +94,44 @@ template <class Previous, class Operation> struct Stage
   using Failures =
       decltype(Previous::Failures::append(typename Operation::Failures{}));
   static constexpr bool ASYNC = Previous::ASYNC || Operation::ASYNC;
+  static constexpr std::size_t COUNT = Previous::COUNT + 1;
 
   [[no_unique_address]] Previous previous;
   [[no_unique_address]] Operation operation;
 
-  template <class R, class Pass, class Error> R sync(Route<Pass, Error> route)
+  template <std::size_t I> decltype(auto) at()
   {
-    auto next = [&](Input& input) -> R {
-      return operation.template sync<R>(input, std::move(route));
-    };
-    // each stage stays on the stack until the terminal has used its value
-    return previous.template sync<R>(Route{next, route.error});
+    if constexpr (I == Previous::COUNT) {
+      return (operation);
+    }
+    else {
+      return previous.template at<I>();
+    }
   }
 
-  template <class R, bool AsyncTerminal, class Pass, class Error>
-  auto bind_async(Pass pass, Error& error)
+  template <class R, std::size_t I = 0, class Current, class Pass, class Error>
+  R sync(Current& input, Route<Pass, Error>& route)
   {
-    auto next = [this, &error, tail = std::move(pass)](Input& input) mutable {
-      // the executor keeps the suffix alive across suspension
-      const Route<decltype(std::ref(tail)), Error, AsyncTerminal> route{
-          std::ref(tail), error};
-      if constexpr (Operation::ASYNC || AsyncTerminal ||
-                    CompletionOf<std::invoke_result_t<Pass&, Value&>>::ASYNC)
-      {
-        return operation.template async<R>(input, route);
+    if constexpr (I == COUNT) {
+      return route.success(input);
+    }
+    else {
+      auto& op = at<I>();
+      using Op = std::remove_reference_t<decltype(op)>;
+      if constexpr (Op::NESTED) {
+        auto child = _invoke(op.fn, input);
+        auto next = [&](auto& value) -> R { return sync<R, I + 1>(value, route); };
+        return child.template execute_sync<R>(Route{next, route.error, route.context});
       }
       else {
-        return operation.template sync<R>(input, route);
+        auto outcome = _invoke(op.fn, input);
+        if (!outcome) {
+          auto failure = Op::failure(outcome, route.context);
+          return route.error(failure);
+        }
+        return sync<R, I + 1>(_value<typename Op::Payload>(outcome), route);
       }
-    };
-    return previous.template bind_async<R, AsyncTerminal>(std::move(next), error);
+    }
   }
 };
 

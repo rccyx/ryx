@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <functional>
 #include <string_view>
+#include <utility>
 #include <type_traits>
 #include <variant>
 
@@ -45,23 +46,37 @@ template <class T, class Outcome> Slot<T>& _value(Outcome& outcome)
   }
 }
 
-template <class Entry, class... Entries>
-inline constexpr std::size_t TAG_COUNT =
-    (std::size_t{0} + ... + (Entry::tag() == Entries::tag() ? 1U : 0U));
+template <FixedString Tag> struct TagKey
+{
+};
+
+template <std::size_t I, class Entry> struct IndexedKey : TagKey<Entry::TAG>
+{
+};
+
+template <class Indices, class... Entries> struct TagSet;
+
+template <std::size_t... I, class... Entries>
+struct TagSet<std::index_sequence<I...>, Entries...> : IndexedKey<I, Entries>...
+{
+};
 
 template <class... Entries> struct Tags
 {
   template <class T> using Outcome = Result<T, std::variant<Entries...>>;
 
+  using Keys = TagSet<std::index_sequence_for<Entries...>, Entries...>;
+
   template <class... Arms>
-  static constexpr bool COVERS = sizeof...(Entries) == sizeof...(Arms) &&
-                                 ((TAG_COUNT<Entries, Arms...> == 1) && ...);
+  static constexpr bool COVERS =
+      sizeof...(Entries) == sizeof...(Arms) &&
+      (std::is_convertible_v<TagSet<std::index_sequence_for<Arms...>, Arms...>*,
+                             TagKey<Entries::TAG>*> && ...);
 
   template <class... Incoming>
   static auto append([[maybe_unused]] Tags<Incoming...> incoming)
   {
-    // both tag lists were checked as their chains were built
-    static_assert(((TAG_COUNT<Incoming, Entries...> == 0) && ...),
+    static_assert((!std::is_base_of_v<TagKey<Incoming::TAG>, Keys> && ...),
                   "ryx requires unique tags across the chain");
     return Tags<Entries..., Incoming...>{};
   }
@@ -69,6 +84,8 @@ template <class... Entries> struct Tags
 
 template <FixedString Tag, class Fn> struct Arm
 {
+  static constexpr auto TAG = Tag;
+
   [[no_unique_address]] Fn fn;
 
   static constexpr std::string_view tag() noexcept
@@ -97,10 +114,13 @@ template <class Success, class Error> struct Terminal
   Error error;
 };
 
-template <class Success, class Error, bool AsyncTerminal = false> struct Route
+struct Context;
+
+template <class Success, class Error> struct Route
 {
-  Success success;
+  Success& success;
   Error& error;
+  const Context* context = nullptr;
 };
 
 } // namespace ryx::detail

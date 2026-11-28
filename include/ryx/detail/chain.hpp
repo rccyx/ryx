@@ -1,7 +1,10 @@
 #ifndef RYX_DETAIL_CHAIN_HPP
 #define RYX_DETAIL_CHAIN_HPP
 
+#include "ryx/detail/async.hpp"
+#include "ryx/detail/context.hpp"
 #include "ryx/detail/dispatch.hpp"
+#include "ryx/detail/execute.hpp"
 #include "ryx/detail/stage.hpp"
 #include "ryx/failure.hpp"
 #include "ryx/result.hpp"
@@ -9,8 +12,6 @@
 
 #include <concepts>
 #include <expected>
-#include <functional>
-#include <iterator>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -44,6 +45,10 @@ public:
   using Outcome = typename Failures::template Outcome<Payload>;
 
 private:
+  template <class> friend struct AsyncExecutor;
+  template <class, class> friend struct AsyncStep;
+  using Plan = Pipeline;
+
   [[no_unique_address]] Pipeline _pipeline;
   std::vector<std::string> _ctx;
 
@@ -56,18 +61,23 @@ public:
 
   template <FixedString Tag, class Fn> [[nodiscard]] auto and_then(Fn&& fn) &&
   {
-    return _append(Tagged<Tag, std::decay_t<Fn>, Value>{std::forward<Fn>(fn)});
+    return _append<Tagged<Tag, std::decay_t<Fn>, Value>>(std::forward<Fn>(fn));
   }
 
   template <class Fn> [[nodiscard]] auto and_then(Fn&& fn) &&
   {
-    return _append(Nested<std::decay_t<Fn>, Value>{std::forward<Fn>(fn)});
+    return _append<Nested<std::decay_t<Fn>, Value>>(std::forward<Fn>(fn));
   }
 
   [[nodiscard]] Chain ctx(std::string_view text) &&
   {
     _ctx.emplace_back(text);
     return std::move(*this);
+  }
+
+  [[nodiscard]] auto result() &&
+  {
+    return _into_outcome();
   }
 
   [[nodiscard]] explicit operator Outcome() &&
@@ -93,27 +103,17 @@ public:
       auto success = [fn = std::move(ok)](Value& value) mutable -> decltype(auto) {
         return _invoke(fn, value);
       };
-      auto error = [dispatch = Handlers{std::move(arms)...}](
-                       auto& failure) mutable -> decltype(auto) {
-        return dispatch(failure);
-      };
       return _finish<typename Output::Value, Output::ASYNC>(
-          Terminal{std::move(success), std::move(error)});
+          Terminal{std::move(success), Handlers{std::move(arms)...}});
     }
   }
 
   template <class R, class Pass, class Error>
   R execute_sync(Route<Pass, Error> route)
   {
-    auto error = _attach_ctx(route.error);
-    return _pipeline.template sync<R>(Route{std::move(route.success), error});
-  }
-
-  template <class R, class Pass, class Error, bool AsyncTerminal>
-  task<R> execute_async(Route<Pass, Error, AsyncTerminal> route)
-  {
-    return _execute_async<R, AsyncTerminal, Chain&>(
-        *this, Terminal{std::move(route.success), std::ref(route.error)});
+    const Context context{_ctx, route.context};
+    route.context = &context;
+    return _pipeline.template sync<R>(UNIT, route);
   }
 
 private:
@@ -134,50 +134,25 @@ private:
     return _finish<Outcome>(Terminal{success, error});
   }
 
-  template <class Operation> auto _append(Operation operation)
+  template <class Operation, class Fn> auto _append(Fn&& fn)
   {
     using Next = Stage<Pipeline, Operation>;
-    return Chain<Next>(Next{std::move(_pipeline), std::move(operation)},
-                       std::move(_ctx));
-  }
-
-  template <class Error> auto _attach_ctx(Error& error)
-  {
-    return [this, &error](auto& failure) -> decltype(auto) {
-      if (_ctx.empty()) {
-        return error(failure);
-      }
-      if (failure.ctx.empty()) {
-        failure.ctx = std::move(_ctx);
-      }
-      else {
-        failure.ctx.insert(failure.ctx.begin(),
-                           std::make_move_iterator(_ctx.begin()),
-                           std::make_move_iterator(_ctx.end()));
-      }
-      return error(failure);
-    };
+    return Chain<Next>(
+        Next{std::move(_pipeline), Operation{std::forward<Fn>(fn)}}, std::move(_ctx));
   }
 
   template <class R, bool AsyncHandlers = false, class Success, class Error>
   auto _finish(Terminal<Success, Error> terminal)
   {
     if constexpr (ASYNC || AsyncHandlers) {
-      return _execute_async<R, AsyncHandlers, Chain>(std::move(*this),
-                                                     std::move(terminal));
+      using Indices =
+          std::make_index_sequence<Execution<Pipeline, Error>::COUNT>;
+      return AsyncExecutor<Indices>::template run<R, AsyncHandlers>(
+          std::move(*this), std::move(terminal));
     }
     else {
-      return execute_sync<R>(Route{std::move(terminal.success), terminal.error});
+      return execute_sync<R>(Route{terminal.success, terminal.error});
     }
-  }
-
-  template <class R, bool AsyncHandlers, class Self, class Success, class Error>
-  static task<R> _execute_async(Self chain, Terminal<Success, Error> terminal)
-  {
-    auto error = chain._attach_ctx(terminal.error);
-    auto path = chain._pipeline.template bind_async<R, AsyncHandlers>(
-        std::move(terminal.success), error);
-    co_return co_await path(UNIT);
   }
 };
 
