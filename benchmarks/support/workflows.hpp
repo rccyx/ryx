@@ -19,11 +19,23 @@ enum class Mode
   all
 };
 
+struct Position
+{
+  int stages;
+  int index;
+};
+
+constexpr bool is_async(Mode mode, Position position)
+{
+  const auto [stages, index] = position;
+  return mode == Mode::all || (mode == Mode::first && index == 0) ||
+         (mode == Mode::middle && index == stages / 2) ||
+         (mode == Mode::last && index == stages - 1);
+}
+
 template <int N, Mode M> constexpr bool is_async(int index)
 {
-  return M == Mode::all || (M == Mode::first && index == 0) ||
-         (M == Mode::middle && index == N / 2) ||
-         (M == Mode::last && index == N - 1);
+  return is_async(M, {.stages = N, .index = index});
 }
 
 template <int I> consteval auto tag()
@@ -114,6 +126,20 @@ template <int N> Word manual_sync(Word seed, int fail)
     seed = *outcome;
   }
   return seed;
+}
+
+template <int N, int I = 0> Word manual_unrolled(Word seed, int fail)
+{
+  if constexpr (I == N) {
+    return seed;
+  }
+  else {
+    const auto outcome = step({.value = seed, .index = I, .fail = fail});
+    if (!outcome) {
+      return failure_code(outcome.error(), 0);
+    }
+    return manual_unrolled<N, I + 1>(*outcome, fail);
+  }
 }
 
 template <int N, Mode M> ryx::task<Word> manual_async(Word seed, int fail)

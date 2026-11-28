@@ -36,6 +36,24 @@ struct Options
 constexpr std::array MODE_NAMES{"sync", "async_first", "async_middle",
                                 "async_last", "async_all"};
 
+#ifdef RYX_COUNT_ALLOCATIONS
+std::size_t _allocation_bound(const Case& workload)
+{
+  if (workload.mode == Mode::sync) {
+    return 0;
+  }
+  const int executed = workload.fail < 0 ? workload.stages : workload.fail + 1;
+  // one driver and one executor, plus the actual asynchronous stages reached.
+  std::size_t bound = 2;
+  for (int i = 0; i < executed; ++i) {
+    if (bench::is_async(workload.mode, {.stages = workload.stages, .index = i})) {
+      ++bound;
+    }
+  }
+  return bound;
+}
+#endif
+
 #ifndef RYX_COUNT_ALLOCATIONS
 Word _checksum(const Case& workload, Word iterations)
 {
@@ -72,10 +90,8 @@ void _measure(const Case& workload, Options options)
 #ifdef RYX_COUNT_ALLOCATIONS
   std::printf("%zu,%zu,%zu\n", allocation.calls, allocation.bytes,
               allocation.peak);
-  if (options.check_allocations && !nested && contexts == 0 &&
-      std::string_view(implementation) == "match" &&
-      (mode == Mode::sync || mode == Mode::first) &&
-      allocation.calls > (mode == Mode::sync ? 0U : 4U))
+  if (options.check_allocations && contexts == 0 &&
+      allocation.calls > _allocation_bound(workload))
   {
     std::fprintf(stderr, "%s/%d/%d: allocation bound exceeded\n", mode_name,
                  stages, fail);
@@ -130,6 +146,14 @@ template <int N, Mode M> void _compare(Options options)
       workload.fail = failures[i];
       _measure(workload, options);
     }
+    if constexpr (M == Mode::sync) {
+      _measure({.implementation = "manual_unrolled",
+                .stages = N,
+                .mode = M,
+                .fail = failures[i],
+                .run = bench::manual_unrolled<N>},
+               options);
+    }
   }
 }
 
@@ -149,6 +173,13 @@ template <Mode M> void _extras(Options options)
               .mode = M,
               .fail = fail,
               .run = bench::ryx_workflow<8, M, true>,
+              .nested = true},
+             options);
+    _measure({.implementation = "result",
+              .stages = 8,
+              .mode = M,
+              .fail = fail,
+              .run = bench::ryx_workflow<8, M, true, 0, true>,
               .nested = true},
              options);
     _measure({.implementation = "match",
@@ -242,4 +273,7 @@ int main(int argc, char** argv)
   _compare<8, Mode::all>(options);
   _extras<Mode::sync>(options);
   _extras<Mode::first>(options);
+  _extras<Mode::middle>(options);
+  _extras<Mode::last>(options);
+  _extras<Mode::all>(options);
 }

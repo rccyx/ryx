@@ -9,6 +9,7 @@ int main(int argc, char** argv)
   const int iterations = argc > 1 ? std::atoi(argv[1]) : 1'000'000;
   for (int sample = 0; sample < 5; ++sample) {
     for (auto fn : {bench::manual_workflow<8, bench::Mode::sync>,
+                    bench::manual_unrolled<8>,
                     bench::ryx_workflow<8, bench::Mode::sync>})
     {
       bench::Word sum = 0;
