@@ -1,4 +1,4 @@
 foreach(suite IN ITEMS sync_execution async_execution async_lifetimes composition
-                       failure_context result_values)
+                       failure_context result_values executor)
   add_ryx_test(ryx_chain_${suite} ${suite}.cpp)
 endforeach()
