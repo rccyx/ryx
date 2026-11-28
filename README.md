@@ -1,4 +1,56 @@
+
+-> Every operation receives the successful output of the previous operation. If any operation fails, all the subsequent operations are skipped.
+
+The compiler knows every possible failure type before the program runs.
+
+When you write:
+auto chain = ryx::run<"A">(first)
+    .and_then<"B">(second)
+    .and_then<"C">(third);
+
+
+Nothing has executed yet.
+
+Internally, the compiler constructs a nested type approximately like this:
+Chain<
+    Stage<
+        Stage<
+            Stage<Start, OperationA>,
+            OperationB
+        >,
+        OperationC
+    >
+>
+
+
+Each Stage stores its previous stage and its own callable.
+
+The chain also knows:
+- The final successful value type.
+- Every possible failure type.
+- Whether any stage is asynchronous.
+Execution starts when you call .match(), explicitly convert the synchronous chain into its Outcome, or co_await the asynchronous chain.
+
+
+Composition means putting reusable chains inside other chains.
+auto load_config()
+{
+    return ryx::run<"ReadFailed">(read_file)
+        .and_then<"ParseFailed">(parse_config);
+}
+
+auto startup()
+{
+    return ryx::run<"InitFailed">(initialize)
+        .and_then([] {
+            return load_config();
+        })
+        .and_then<"ConnectFailed">(connect);
+}
+
+
 # ryx
+
 
 ryx is a **C++23 library for typed error handling**. It joins fallible functions and coroutines while preserving each operation's error type. The first failure stops the chain and carries a compile-time tag that tells the caller where it happened.
 
@@ -192,7 +244,7 @@ ryx attaches the tag to the original error. A parse failure in this example has 
 
 ## Run the chain
 
-Return a chain directly to keep composing it. Use `.match()` to handle the outcome, explicitly construct a synchronous chain's `Outcome`, or await an asynchronous chain directly.
+Return a chain directly to keep composing it. Use `.match()` to handle the outcome, use `.result()` to materialize the outcome, or await an asynchronous chain directly.
 
 ### Return a materialized outcome
 
@@ -205,9 +257,11 @@ using ConfigPort = ryx::Result<
 
 ConfigPort load_port(std::string_view path)
 {
-  return ConfigPort(config_port_chain(path));
+  return config_port_chain(path).result();
 }
 ```
+
+For asynchronous chains, `.result()` returns a lazy `task<Outcome>`. Await it or await the chain directly. The explicit synchronous `Outcome` conversion remains available.
 
 If the chain succeeds, the result contains the port. If it fails, the result contains one tagged failure. ryx builds that variant from the steps you declared, in their order.
 
