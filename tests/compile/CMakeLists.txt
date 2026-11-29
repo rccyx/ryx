@@ -1,35 +1,33 @@
-function(expect_rejection scenario diagnostic)
-  try_compile(compiled
-    SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/rejected_chains.cpp"
-    NO_CACHE
-    COMPILE_DEFINITIONS "-D${scenario}"
-    CMAKE_FLAGS "-DINCLUDE_DIRECTORIES=${PROJECT_SOURCE_DIR}/include"
-    CXX_STANDARD 23
-    CXX_STANDARD_REQUIRED ON
-    CXX_EXTENSIONS OFF
-    OUTPUT_VARIABLE build_log
-  )
-  if(compiled OR NOT build_log MATCHES "${diagnostic}")
-    message(FATAL_ERROR "${scenario} did not fail as expected\n${build_log}")
-  endif()
+function(expect_rejections source diagnostic)
+  foreach(scenario IN LISTS ARGN)
+    try_compile(compiled
+      SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/${source}"
+      NO_CACHE
+      COMPILE_DEFINITIONS "-D${scenario}"
+      CMAKE_FLAGS "-DINCLUDE_DIRECTORIES=${PROJECT_SOURCE_DIR}/include"
+      CXX_STANDARD 23
+      CXX_STANDARD_REQUIRED ON
+      CXX_EXTENSIONS OFF
+      OUTPUT_VARIABLE build_log
+    )
+    if(compiled OR NOT build_log MATCHES "${diagnostic}")
+      message(FATAL_ERROR "${source} (${scenario}) did not fail as expected\n${build_log}")
+    endif()
+  endforeach()
 endfunction()
 
-foreach(scenario IN ITEMS MISSING_ARM UNKNOWN_ARM DUPLICATE_ARM MISSING_CHILD_ARM)
-  expect_rejection(${scenario} "ryx match requires exactly one on arm per tag")
-endforeach()
-foreach(scenario IN ITEMS DUPLICATE_TAG DUPLICATE_CHILD_TAG DUPLICATE_SIBLING_TAG)
-  expect_rejection(${scenario} "ryx requires unique tags across the chain")
-endforeach()
-foreach(scenario IN ITEMS WRONG_RETURN WRONG_ASYNC_RETURN)
-  expect_rejection(${scenario} "ryx match arms must return the same type")
-endforeach()
-foreach(scenario IN ITEMS VOID_STAGE_ARITY VOID_MATCH_ARITY)
-  expect_rejection(${scenario} "ryx callback after void takes no arguments")
-endforeach()
-expect_rejection(VALUE_STAGE_ARITY "ryx callback must accept the previous value")
-expect_rejection(WRONG_ERROR_TYPE "ryx error handler must accept its tagged failure type")
-expect_rejection(DUPLICATE_MSG "ryx msg already set for stage")
-expect_rejection(EMPTY_MSG "ryx msg must not be empty")
-expect_rejection(NESTED_MSG "ryx msg requires a tagged stage")
-expect_rejection(DUPLICATE_DESCRIBED_TAG "ryx requires unique tags across the chain")
-expect_rejection(WRONG_MSG_TYPE "ryx error handler must accept its tagged failure type")
+expect_rejections(match_arms.cpp "ryx match requires exactly one on arm per tag"
+  MISSING_ARM UNKNOWN_ARM DUPLICATE_ARM MISSING_CHILD_ARM)
+expect_rejections(unique_tags.cpp "ryx requires unique tags across the chain"
+  DUPLICATE_TAG DUPLICATE_CHILD_TAG DUPLICATE_SIBLING_TAG DUPLICATE_DESCRIBED_TAG)
+expect_rejections(callback_signatures.cpp "ryx match arms must return the same type"
+  WRONG_RETURN WRONG_ASYNC_RETURN)
+expect_rejections(callback_signatures.cpp "ryx callback after void takes no arguments"
+  VOID_STAGE_ARITY VOID_MATCH_ARITY)
+expect_rejections(callback_signatures.cpp "ryx callback must accept the previous value"
+  VALUE_STAGE_ARITY)
+expect_rejections(callback_signatures.cpp "ryx error handler must accept its tagged failure type"
+  WRONG_ERROR_TYPE WRONG_MSG_TYPE)
+expect_rejections(stage_messages.cpp "ryx msg already set for stage" DUPLICATE_MSG)
+expect_rejections(stage_messages.cpp "ryx msg must not be empty" EMPTY_MSG)
+expect_rejections(stage_messages.cpp "ryx msg requires a tagged stage" NESTED_MSG)
