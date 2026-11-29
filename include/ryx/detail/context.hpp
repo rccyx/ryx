@@ -14,7 +14,8 @@ struct Context
   const Context* parent;
 };
 
-inline void _append_context(std::vector<std::string>& frames, const Context* context)
+inline void _append_context(std::vector<std::string>& frames,
+                            const Context* context)
 {
   if (context == nullptr) {
     return;
@@ -29,7 +30,7 @@ inline std::vector<std::string> _collect_context(const Context* context)
 {
   std::size_t count = 0;
   std::vector<std::string>* only = nullptr;
-  for (auto node = context; node != nullptr; node = node->parent) {
+  for (const auto* node = context; node != nullptr; node = node->parent) {
     if (!node->frames.empty()) {
       count += node->frames.size();
       only = &node->frames;

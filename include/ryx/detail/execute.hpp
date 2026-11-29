@@ -28,19 +28,22 @@ template <class Plan, class R, class Error, bool AsyncHandlers> struct AsyncRun
 };
 
 template <class Run, std::size_t I>
-using Located =
-    std::remove_reference_t<decltype(std::declval<Run&>().template locate<I>().state)>;
+using Located = std::remove_reference_t<
+    decltype(std::declval<Run&>().template locate<I>().state)>;
 
 template <class Run, std::size_t I, bool Async = Located<Run, I>::ASYNC>
 struct StepAwaiter
 {
   Run& run;
 
-  bool await_ready() const noexcept
+  [[nodiscard]] bool await_ready() const noexcept
   {
     return true;
   }
-  void await_suspend(std::coroutine_handle<>) const noexcept {}
+  void
+  await_suspend([[maybe_unused]] std::coroutine_handle<> parent) const noexcept
+  {
+  }
 
   bool await_resume()
   {
@@ -54,8 +57,8 @@ struct StepAwaiter
 
 template <class Run, std::size_t I> struct StepAwaiter<Run, I, true>
 {
-  using Awaiter =
-      decltype(std::declval<typename Located<Run, I>::Return>().operator co_await());
+  using Awaiter = decltype(std::declval<typename Located<Run, I>::Return>()
+                               .operator co_await());
 
   Run& run;
   Held<Awaiter> awaited{};
@@ -67,7 +70,8 @@ template <class Run, std::size_t I> struct StepAwaiter<Run, I, true>
     }
     awaited.construct([&] {
       auto step = run.template locate<I>();
-      return _invoke(step.input.operation.fn, step.input.input).operator co_await();
+      return _invoke(step.input.operation.fn, step.input.input)
+          .operator co_await();
     });
     return awaited.get().await_ready();
   }
@@ -96,11 +100,17 @@ template <std::size_t... I> struct AsyncExecutor<std::index_sequence<I...>>
   template <class R, bool AsyncHandlers, class Chain, class Success, class Error>
   static task<R> run(Chain chain, Terminal<Success, Error> terminal)
   {
-    const Context context{chain._ctx, nullptr};
+    const auto context = _root_context(chain);
+    const Context* frames = nullptr;
+    if constexpr (Chain::HAS_CONTEXT) {
+      frames = &context;
+    }
     using Run = AsyncRun<typename Chain::Plan, R, Error, AsyncHandlers>;
-    Run run{.scope = {chain._pipeline, &context},
-            .execution = {},
-            .sink = {.error = terminal.error, .output = {}, .pending = {}}};
+    Run run{
+        .scope = {chain._pipeline, frames},
+        .execution = {},
+        .sink = {.error = terminal.error, .output = {}, .pending = {}}
+    };
 
     // resolve each stage only on resume, never while preparing a later awaiter.
     if ((co_await StepAwaiter<Run, I>{run} && ...)) {
@@ -118,6 +128,17 @@ template <std::size_t... I> struct AsyncExecutor<std::index_sequence<I...>>
       }
     }
     co_return run.sink.output.take();
+  }
+
+private:
+  template <class Chain> static auto _root_context(Chain& chain)
+  {
+    if constexpr (Chain::HAS_CONTEXT) {
+      return Context{chain._ctx, nullptr};
+    }
+    else {
+      return Empty{};
+    }
   }
 };
 

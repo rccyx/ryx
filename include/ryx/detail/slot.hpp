@@ -21,16 +21,19 @@ template <class T> class Held
   [[no_unique_address]] std::conditional_t<TRACK, bool, Empty> _live{};
 
 public:
-  Held() noexcept {}
+  Held() noexcept;
   Held(const Held&) = delete;
   Held& operator=(const Held&) = delete;
 
-  ~Held() requires TRACK
+  ~Held()
+    requires TRACK
   {
     reset();
   }
 
-  ~Held() requires(!TRACK) = default;
+  ~Held()
+    requires(!TRACK)
+  = default;
 
   T& get() noexcept
   {
@@ -55,6 +58,9 @@ public:
     }
   }
 };
+
+// an out-of-class default keeps value-initialization from clearing the storage.
+template <class T> Held<T>::Held() noexcept = default;
 
 } // namespace ryx::detail
 

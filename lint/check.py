@@ -18,7 +18,7 @@ DEPENDENCIES = {
     "detail/execute.hpp": {"detail/async.hpp", "detail/context.hpp", "detail/dispatch.hpp", "detail/stage.hpp", "detail/slot.hpp", "task.hpp"},
     "detail/dispatch.hpp": {"failure.hpp", "result.hpp"},
     "detail/stage.hpp": {"detail/context.hpp", "detail/dispatch.hpp", "failure.hpp", "result.hpp", "task.hpp"},
-    "detail/chain.hpp": {"detail/async.hpp", "detail/context.hpp", "detail/dispatch.hpp", "detail/execute.hpp", "detail/stage.hpp", "failure.hpp", "result.hpp", "task.hpp"},
+    "detail/chain.hpp": {"detail/async.hpp", "detail/context.hpp", "detail/dispatch.hpp", "detail/execute.hpp", "detail/slot.hpp", "detail/stage.hpp", "failure.hpp", "result.hpp", "task.hpp"},
     "ryx.hpp": {"detail/chain.hpp", "detail/dispatch.hpp", "detail/stage.hpp", "failure.hpp", "result.hpp", "task.hpp"},
 }
 
