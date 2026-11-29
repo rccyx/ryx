@@ -4,7 +4,6 @@
 
 #include <charconv>
 #include <concepts>
-#include <cstddef>
 #include <expected>
 #include <memory>
 #include <string>
@@ -74,28 +73,6 @@ void _converts_to_tagged_result()
             .cause == std::errc::invalid_argument);
 }
 
-void _matches_while_borrowed_storage_is_alive()
-{
-  auto report = [](auto&) {
-    return std::size_t{0};
-  };
-
-  const auto length =
-      ryx::run<"ReadFailed">([] { return _read("settings"); })
-          .next<"ViewFailed">([](std::unique_ptr<std::string>& buffer)
-                                  -> std::expected<std::string_view, std::errc> {
-            return *buffer;
-          })
-          .match(
-              [](std::string_view& view) {
-                check(view == "settings");
-                return view.size();
-              },
-              ryx::on<"ViewFailed">(report), ryx::on<"ReadFailed">(report));
-
-  check(length == 8);
-}
-
 void _promotes_nested_tags_and_context()
 {
   auto plan =
@@ -115,23 +92,6 @@ void _promotes_nested_tags_and_context()
       }));
 
   check(description == std::vector<std::string>{"loading", "parsing"});
-}
-
-void _runs_lazily_and_skips_after_void_failure()
-{
-  std::string output;
-  auto plan = ryx::run<"WriteFailed">([&]() -> std::expected<void, std::errc> {
-                output = "partial";
-                return std::unexpected(std::errc::io_error);
-              }).next<"FinishFailed">([&]() -> std::expected<void, std::errc> {
-    output = "complete";
-    return {};
-  });
-
-  check(output.empty());
-  using Outcome = decltype(plan)::Outcome;
-  check(!static_cast<Outcome>(std::move(plan)));
-  check(output == "partial");
 }
 
 using Choice = std::variant<int, std::string>;
@@ -181,8 +141,6 @@ void _preserves_nested_success_and_failure_variants()
 int main()
 {
   _converts_to_tagged_result();
-  _matches_while_borrowed_storage_is_alive();
   _promotes_nested_tags_and_context();
-  _runs_lazily_and_skips_after_void_failure();
   _preserves_nested_success_and_failure_variants();
 }

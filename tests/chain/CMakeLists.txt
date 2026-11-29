@@ -1,4 +1,20 @@
-foreach(suite IN ITEMS sync_execution async_execution async_lifetimes composition
-                       failure_context result_values executor messages context_limits)
-  add_ryx_test(ryx_chain_${suite} ${suite}.cpp)
-endforeach()
+add_ryx_tests(
+  composition.cpp
+  execution/async_laziness.cpp
+  execution/short_circuit.cpp
+  execution/void_stages.cpp
+  failure/context.cpp
+  failure/routing.cpp
+  failure/messages/async_lifetime.cpp
+  failure/messages/metadata.cpp
+  failure/messages/per_stage.cpp
+  failure/typed_causes.cpp
+  lifetime/async_child_borrows_parent_storage.cpp
+  lifetime/cancellation.cpp
+  lifetime/immovable_values.cpp
+  lifetime/sync_match_borrows_storage.cpp
+  lifetime/terminal_arguments.cpp
+  outcome/async_conversion.cpp
+  outcome/payload_forwarding.cpp
+  outcome/sync_terminals.cpp
+)

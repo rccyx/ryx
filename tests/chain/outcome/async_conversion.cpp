@@ -1,16 +1,16 @@
 #include "ryx/ryx.hpp"
 
-#include "await.hpp"
 #include "check.hpp"
+#include "manual_event.hpp"
+#include "started_coroutine.hpp"
 
 #include <concepts>
 #include <expected>
+#include <memory>
 #include <optional>
-#include <string>
 #include <system_error>
 #include <utility>
 #include <variant>
-#include <vector>
 
 namespace {
 
@@ -23,68 +23,13 @@ template <class T>
 concept DirectlyAwaitable =
     requires(T&& chain) { std::forward<T>(chain).operator co_await(); };
 
-enum class FetchError
-{
-  unavailable
-};
+using Error = std::unique_ptr<int>;
+using Failure = ryx::Failure<"QueryFailed", Error>;
 
-ryx::task<std::expected<void, FetchError>> _offline()
+ryx::task<std::expected<void, Error>> _query(ManualEvent& event)
 {
-  co_return std::unexpected(FetchError::unavailable);
-}
-
-Run _awaits_async_void_failure(bool& checked)
-{
-  const auto outcome = co_await ryx::run<"Offline">(_offline).ctx("fetching");
-  check(!outcome);
-  const auto& error =
-      check_alternative<ryx::Failure<"Offline", FetchError>>(outcome.error());
-  check(error.cause == FetchError::unavailable);
-  check(error.ctx == std::vector<std::string>{"fetching"});
-  checked = true;
-}
-
-Run _matches_async_void_success(bool& checked)
-{
-  const auto stage = []() -> ryx::task<std::expected<void, bool>> {
-    co_return std::expected<void, bool>{};
-  };
-  co_await ryx::run<"VoidFailed">(stage).match(
-      [&] { checked = true; }, ryx::on<"VoidFailed">([](auto&) { check(false); }));
-}
-
-Run _skip_publication_after_failed_fetch(Event& event, std::string& output)
-{
-  const auto result =
-      co_await ryx::run<"PrepareFailed">([] {
-        return std::expected<std::string, std::errc>("fetch in progress");
-      })
-          .next<"FetchFailed">([&](const std::string& status)
-                                   -> ryx::task<std::expected<void, std::errc>> {
-            output = status;
-            co_await event;
-            co_return std::unexpected(std::errc::io_error);
-          })
-          .next<"PublishFailed">([&] {
-            output = "published";
-            return std::expected<void, std::errc>{};
-          });
-  check(!result);
-  using FetchFailure = ryx::Failure<"FetchFailed", std::errc>;
-  check(check_alternative<FetchFailure>(result.error()).cause ==
-        std::errc::io_error);
-}
-
-void _async_failure_skips_later_stages()
-{
-  Event event;
-  std::string output;
-  const auto run = _skip_publication_after_failed_fetch(event, output);
-  check(static_cast<bool>(event.waiting));
-  check(output == "fetch in progress");
-  event.signal();
-  check(run.done());
-  check(output == "fetch in progress");
+  co_await event;
+  co_return std::unexpected(std::make_unique<int>(42));
 }
 
 auto _port_prefix(std::optional<int> port)
@@ -115,7 +60,7 @@ void _converts_prefix_to_its_typed_result()
   check(result && *result == 8080);
 }
 
-Run _await_invalid_port(std::optional<int>& published_port)
+StartedCoroutine _await_invalid_port(std::optional<int>& published_port)
 {
   const auto acknowledge = []() -> ryx::task<std::expected<void, std::errc>> {
     co_return std::expected<void, std::errc>{};
@@ -147,19 +92,33 @@ void _sync_failure_skips_async_suffix()
   check(!published_port);
 }
 
+StartedCoroutine _result_async(ManualEvent& event, std::optional<int>& output)
+{
+  auto plan = ryx::run<"QueryFailed">([&] { return _query(event); });
+  ryx::task<decltype(plan)::Outcome> pending = std::move(plan);
+  static_assert(
+      std::same_as<decltype(pending), ryx::task<decltype(plan)::Outcome>>);
+  check(!event.has_waiter());
+  const auto outcome = co_await std::move(pending);
+  check(!outcome);
+  output = *check_alternative<Failure>(outcome.error()).cause;
+}
+
+void _result_async_is_lazy()
+{
+  ManualEvent event;
+  std::optional<int> output;
+  const auto run = _result_async(event, output);
+  check(event.has_waiter() && !output);
+  event.signal();
+  check(run.done() && output == 42);
+}
+
 } // namespace
 
 int main()
 {
-  _async_failure_skips_later_stages();
   _converts_prefix_to_its_typed_result();
   _sync_failure_skips_async_suffix();
-
-  bool failed = false;
-  check(_awaits_async_void_failure(failed).done());
-  check(failed);
-
-  bool succeeded = false;
-  check(_matches_async_void_success(succeeded).done());
-  check(succeeded);
+  _result_async_is_lazy();
 }

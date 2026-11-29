@@ -1,11 +1,14 @@
 #include "ryx/ryx.hpp"
 
-#include "await.hpp"
 #include "check.hpp"
+#include "manual_event.hpp"
+#include "started_coroutine.hpp"
 
+#include <concepts>
 #include <cstddef>
 #include <expected>
 #include <functional>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -46,13 +49,13 @@ void _unbounded_owned_context_keeps_order()
   check(failure.ctx.back() == "last");
 }
 
-ryx::task<std::expected<void, int>> _fail(Event& event)
+ryx::task<std::expected<void, int>> _fail(ManualEvent& event)
 {
   co_await event;
   co_return std::unexpected(42);
 }
 
-auto _child(Event& event)
+auto _child(ManualEvent& event)
 {
   return ryx::run<"Child">([] { return std::expected<void, int>{}; }).next([&] {
     return _frames(ryx::run<"Failed">(std::bind_front(_fail, std::ref(event))),
@@ -60,7 +63,8 @@ auto _child(Event& event)
   });
 }
 
-Run _await_nested(Event& event, std::vector<std::string>& observed)
+StartedCoroutine _await_nested(ManualEvent& event,
+                               std::vector<std::string>& observed)
 {
   auto plan = ryx::run<"Parent">([] { return std::expected<void, int>{}; })
                   .ctx("outer")
@@ -73,10 +77,10 @@ Run _await_nested(Event& event, std::vector<std::string>& observed)
 
 void _nested_context_crosses_contextless_chains()
 {
-  Event event;
+  ManualEvent event;
   std::vector<std::string> observed;
   const auto run = _await_nested(event, observed);
-  check(event.waiting && observed.empty());
+  check(event.has_waiter() && observed.empty());
   event.signal();
   check(run.done() && observed.size() == COUNT + 2);
   check(observed[0] == "outer" && observed[1].empty());
@@ -104,10 +108,29 @@ void _context_from_successful_child_does_not_leak()
   check(fault.ctx == std::vector<std::string>{"parent", "suffix"});
 }
 
+void _context_owns_text_after_the_source_changes()
+{
+  std::string text = "original";
+  auto plan =
+      ryx::run<"QueryFailed">([]() -> std::expected<void, std::unique_ptr<int>> {
+        return std::unexpected(std::make_unique<int>(42));
+      }).ctx(text);
+  text = "changed";
+  ryx::Result outcome = std::move(plan);
+  static_assert(std::same_as<decltype(outcome), decltype(plan)::Outcome>);
+  check(!outcome);
+  const auto& failure =
+      check_alternative<ryx::Failure<"QueryFailed", std::unique_ptr<int>>>(
+          outcome.error());
+  check(*failure.cause == 42);
+  check(failure.ctx == std::vector<std::string>{"original"});
+}
+
 } // namespace
 
 int main()
 {
+  _context_owns_text_after_the_source_changes();
   _unbounded_owned_context_keeps_order();
   _nested_context_crosses_contextless_chains();
   _context_from_successful_child_does_not_leak();

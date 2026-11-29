@@ -1,0 +1,97 @@
+#include "ryx/ryx.hpp"
+
+#include "check.hpp"
+#include "started_coroutine.hpp"
+
+#include <concepts>
+#include <cstdlib>
+#include <expected>
+#include <memory>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace {
+
+using Code = std::errc;
+using ryx::err;
+using ryx::ok;
+using ryx::Result;
+
+void _void_stage_passes_no_argument_and_failure_stops_chain()
+{
+  using Failure = ryx::Failure<"NullFailed", std::unique_ptr<int>>;
+  auto plan =
+      ryx::run<"VoidFailed">([]() -> Result<void, Code> { return ok(); })
+          .next<"NullFailed">([]() -> Result<void, std::unique_ptr<int>> {
+            return err(std::make_unique<int>(42));
+          })
+          .next<"PublishFailed">([]() -> Result<void, Code> { std::abort(); });
+  using Outcome =
+      Result<void, std::variant<ryx::Failure<"VoidFailed", Code>, Failure,
+                                ryx::Failure<"PublishFailed", Code>>>;
+  static_assert(std::same_as<typename decltype(plan)::Outcome, Outcome>);
+  const Outcome outcome(std::move(plan));
+  check(!outcome);
+  check(*check_alternative<Failure>(outcome.error()).cause == 42);
+}
+
+ryx::task<Result<void, Code>> _ready()
+{
+  co_return ok();
+}
+
+StartedCoroutine _async_void()
+{
+  auto pending = ryx::run<"ReadyFailed">(_ready).next<"ReadFailed">(
+      []() -> std::expected<int, Code> { return 42; });
+  using Outcome = Result<int, std::variant<ryx::Failure<"ReadyFailed", Code>,
+                                           ryx::Failure<"ReadFailed", Code>>>;
+  static_assert(decltype(pending)::ASYNC);
+  const auto outcome = co_await std::move(pending);
+  static_assert(std::same_as<decltype(outcome), const Outcome>);
+  check(outcome && *outcome == 42);
+}
+
+enum class FetchError
+{
+  unavailable
+};
+
+ryx::task<std::expected<void, FetchError>> _offline()
+{
+  co_return std::unexpected(FetchError::unavailable);
+}
+
+StartedCoroutine _awaits_async_void_failure()
+{
+  const auto outcome = co_await ryx::run<"Offline">(_offline).ctx("fetching");
+  check(!outcome);
+  const auto& error =
+      check_alternative<ryx::Failure<"Offline", FetchError>>(outcome.error());
+  check(error.cause == FetchError::unavailable);
+  check(error.ctx == std::vector<std::string>{"fetching"});
+}
+
+StartedCoroutine _matches_async_void_success()
+{
+  const auto stage = []() -> ryx::task<std::expected<void, bool>> {
+    co_return std::expected<void, bool>{};
+  };
+  bool matched = false;
+  co_await ryx::run<"VoidFailed">(stage).match(
+      [&] { matched = true; }, ryx::on<"VoidFailed">([](auto&) { check(false); }));
+  check(matched);
+}
+
+} // namespace
+
+int main()
+{
+  _void_stage_passes_no_argument_and_failure_stops_chain();
+  check(_async_void().done());
+  check(_awaits_async_void_failure().done());
+  check(_matches_async_void_success().done());
+}

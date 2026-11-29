@@ -1,10 +1,9 @@
 #include "ryx/ryx.hpp"
 
-#include "await.hpp"
 #include "check.hpp"
+#include "started_coroutine.hpp"
 
 #include <concepts>
-#include <cstdlib>
 #include <expected>
 #include <optional>
 #include <string>
@@ -61,7 +60,7 @@ auto _quote(int quantity)
       .ctx("building quote");
 }
 
-Run _place_order(int quantity, Order& order)
+StartedCoroutine _place_order(int quantity, Order& order)
 {
   int started = 0;
   auto prefix =
@@ -96,7 +95,7 @@ template <ryx::FixedString Tag>
 const Fault<Tag>& _order_failure(const Order& order)
 {
   if (!order.outcome) {
-    std::abort();
+    fail_check();
   }
   check(!*order.outcome);
   return check_alternative<Fault<Tag>>(order.outcome->error());
