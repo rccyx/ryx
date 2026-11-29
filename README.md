@@ -1,921 +1,37 @@
--> # Ryx
+<div align="center">
 
-Ryx is a header-only C++23 library for typed error handling and composable, fallible operations. It works with `std::expected`, supports synchronous and asynchronous execution, and preserves the original failure types throughout nested runners.
+# **_Ryx_**
 
-It requires no external dependencies and supports compilation with exceptions and RTTI disabled.
+**Typed, composable error handling for C++23.**
 
-| API | Purpose |
-|---|---|
-| `ryx::run<"Tag">(fn)` | Start a runner |
-| `.next<"Tag">(fn)` | Append a fallible operation |
-| `.next(fn)` | Compose a child runner |
-| `.msg<"Text">()` | Attach an optional error message |
-| `.ctx(text)` | Attach diagnostic context |
-| `.match(ok, errors...)` | Exhaustively handle the outcome |
-| `ryx::on<"Tag">(fn)` | Handle a specific failure |
-| `ryx::Result<T, E>` | Typed result |
-| `ryx::task<T>` | Lazy asynchronous task |
-| `ryx::ok(value)` | Successful value |
-| `ryx::ok()` | Successful void |
-| `ryx::err(cause)` | Failed operation |
+<br/>
 
-Tags identify individual fallible operations.
+<p align="center">
+  <a href="https://github.com/rccyx/ryx/actions/workflows/ci.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/rccyx/ryx/ci.yml?branch=main&style=for-the-badge&color=black&labelColor=111111&logo=githubactions&logoColor=white" alt="CI Status"/>
+  </a>
+  <a href="#using-ryx-in-a-project">
+    <img src="https://img.shields.io/badge/C%2B%2B-23-black?logo=cplusplus&logoColor=white&style=for-the-badge&labelColor=111111" alt="C++23"/>
+  </a>
+  <a href="https://github.com/rccyx/ryx">
+    <img src="https://img.shields.io/github/repo-size/rccyx/ryx?style=for-the-badge&color=black&labelColor=111111&logo=github&logoColor=white" alt="Size"/>
+  </a>
+  <a href="https://github.com/rccyx/ryx/blob/main/LICENSE">
+    <img src="https://img.shields.io/badge/License-Apache--2.0-black?style=for-the-badge&labelColor=111111" alt="License: Apache-2.0"/>
+  </a>
+</p>
 
-```cpp
-auto config() {
-    return ryx::run<"ReadFailed">(read)
-        .next<"ParseFailed">(parse)
-        .next<"ValidateFailed">(validate);
-}
-```
+</div>
 
-Tags are declared directly at the call site. They don't require an enum, class, namespace, registry or any prior declaration.
+## Overview
 
-They are compile-time strings encoded into the failure type.
+Ryx is a header-only C++23 library for typed error handling and composable fallible operations.
 
-Two operations can return the exact same error type while remaining distinguishable through their tags.
+You chain fallible functions and coroutines. Each step keeps its own error type. The first failure stops the chain and reaches the caller as a failure carrying a compile-time tag that names the step.
 
-```cpp
-ryx::run<"ReadFailed">(read)
-    .next<"WriteFailed">(write);
-```
+It works with `std::expected`, runs sync and async steps in one chain, and nests chains inside chains without losing any failure type. It has no dependencies and compiles with exceptions and RTTI disabled.
 
-Both operations could return `std::expected<T, std::errc>`. The compiler still distinguishes `ReadFailed` from `WriteFailed`.
-
-Tags must be unique across the entire composed runner, including nested runners.
-
-Misspelled tags, duplicate tags, unknown match arms and missing match arms produce compilation errors.
-
-Editor autocomplete for arbitrary string-literal tags isn't guaranteed by the library. Compile-time validation works independently of the editor.
-
-Messages are optional human-readable descriptions attached to individual tagged operations.
-
-```cpp
-auto config() {
-    return ryx::run<"ReadFailed">(read)
-        .msg<"Unable to read configuration">()
-        .next<"ParseFailed">(parse)
-        .msg<"Invalid configuration format">();
-}
-```
-
-The tag identifies the operation. The message describes its failure.
-
-Messages are compile-time strings, just like tags. They require no per-instance storage or additional heap allocation. Their text is available through `failure.msg()`.
-
-Each tagged operation accepts at most one message.
-
-The following is valid:
-
-```cpp
-ryx::run<"ReadFailed">(read)
-    .msg<"Unable to read file">()
-    .next<"ParseFailed">(parse)
-    .msg<"Invalid file format">();
-```
-
-The following fails to compile:
-
-```cpp
-ryx::run<"ReadFailed">(read)
-    .msg<"Unable to read file">()
-    .msg<"Another message">();
-```
-
-Omitting the message is valid. Calling `failure.msg()` then returns an empty string view.
-
-An explicitly empty `.msg<"">()` is rejected.
-
-Context describes the larger operation in which a failure occurred.
-
-```cpp
-auto config() {
-    return ryx::run<"ReadFailed">(read)
-        .msg<"Unable to read configuration">()
-        .ctx("Loading settings")
-        .ctx("Starting application");
-}
-```
-
-Unlike messages, contexts can contain runtime information.
-
-```cpp
-auto config(const std::string& path) {
-    return ryx::run<"ReadFailed">([path] {
-        return read(path);
-    })
-        .msg<"Unable to read configuration">()
-        .ctx(path)
-        .ctx("Starting application");
-}
-```
-
-Context strings are copied into owned storage. The original string doesn't need to remain alive after `.ctx()` returns.
-
-There is no fixed context count limit. The practical limit is available memory.
-
-The context stress tests successfully processed more than 4,096 entries.
-
-Context belongs to the entire runner. Its position between operations doesn't restrict it to a particular stage.
-
-```cpp
-ryx::run<"ReadFailed">(read)
-    .ctx("Reading configuration")
-    .next<"ParseFailed">(parse)
-    .ctx("Starting application");
-```
-
-If reading fails, both context entries are available.
-
-Context-free runners don't store a context vector. Adding the first context changes the runner's internal type.
-
-Runtime context construction can allocate memory, including when the runner eventually succeeds.
-
-Every failure preserves four pieces of information:
-
-```cpp
-failure.tag()
-failure.msg()
-failure.cause
-failure.ctx
-```
-
-For example:
-
-```text
-tag:   ReadFailed
-msg:   Unable to read configuration
-cause: std::errc::permission_denied
-ctx:
-  - Starting application
-  - Loading configuration
-```
-
-The actual failure type is:
-
-```cpp
-ryx::Failure<
-    "ReadFailed",
-    std::errc,
-    "Unable to read configuration"
->
-```
-
-`tag()` and `msg()` return static string views.
-
-`cause` retains its original C++ type. It can be an enum, struct, standard error code, move-only object or another suitable error type.
-
-`ctx` contains owned strings.
-
-Ryx doesn't automatically print, log or serialize failures. The application controls the presentation.
-
-An ordinary tagged operation must return a fallible outcome.
-
-Native C++:
-
-```cpp
-std::expected<int, ReadError> read() {
-    return 42;
-}
-```
-
-Native C++ failure:
-
-```cpp
-std::expected<int, ReadError> read() {
-    return std::unexpected(ReadError::PermissionDenied);
-}
-```
-
-Using Ryx:
-
-```cpp
-ryx::Result<int, ReadError> read() {
-    return ryx::ok(42);
-}
-```
-
-Failure:
-
-```cpp
-ryx::Result<int, ReadError> read() {
-    return ryx::err(ReadError::PermissionDenied);
-}
-```
-
-Operations without successful values:
-
-```cpp
-ryx::Result<void, ReadError> validate() {
-    return ryx::ok();
-}
-```
-
-Asynchronous operations:
-
-```cpp
-ryx::task<ryx::Result<int, ReadError>> read_async() {
-    co_return ryx::ok(42);
-}
-```
-
-The native alternative:
-
-```cpp
-ryx::task<std::expected<int, ReadError>> read_async() {
-    co_return 42;
-}
-```
-
-Both `std::expected` and `ryx::Result` can appear in the same runner.
-
-Each subsequent operation receives the previous successful value as an lvalue. A successful void operation calls the next function without arguments.
-
-The value type and error type can change between operations.
-
-```cpp
-// read:     expected<string, ReadError>
-// parse:    expected<Config, ParseError>
-// validate: expected<void, ValidationError>
-// connect:  expected<Connection, NetworkError>
-
-auto startup() {
-    return ryx::run<"ReadFailed">(read)
-        .next<"ParseFailed">(parse)
-        .next<"ValidateFailed">(validate)
-        .next<"ConnectFailed">(connect);
-}
-```
-
-Since validation returns void, `connect` takes no argument.
-
-Ordinary values such as `int` or `std::string` cannot be returned directly from a tagged operation unless wrapped in a supported result type.
-
-Syntactic sugar:
-
-| Native C++ | Ryx |
-|---|---|
-| `std::expected<T, E>` | `ryx::Result<T, E>` |
-| `return value;` | `return ryx::ok(value);` |
-| `return std::unexpected(error);` | `return ryx::err(error);` |
-| `return {};` for successful void | `return ryx::ok();` |
-
-`ryx::Result` wraps `std::expected`.
-
-`ryx::ok()` and `ryx::err()` are optional helpers. They are used with an appropriate declared result return type.
-
-For lambdas:
-
-```cpp
-auto config = ryx::run<"ReadFailed">(
-    []() -> ryx::Result<int, ReadError> {
-        return ryx::ok(42);
-    }
-);
-```
-
-The `ok` helper creates a success marker. The declared return type determines the corresponding error type.
-
-`ryx::err()` produces a `std::unexpected`, so it can also be used with native `std::expected`.
-
-Lazy execution:
-
-Creating a runner doesn't execute its operations.
-
-```cpp
-auto startup() {
-    return ryx::run<"InitFailed">(init)
-        .next<"ConnectFailed">(connect)
-        .next<"ServeFailed">(serve);
-}
-```
-
-The returned object describes the operations to execute.
-
-```cpp
-auto runner = startup();
-```
-
-Nothing has executed yet.
-
-The runner can be composed further or consumed.
-
-Synchronous execution:
-
-```cpp
-ryx::Result outcome = startup();
-```
-
-Asynchronous execution:
-
-```cpp
-auto outcome = co_await startup_async();
-```
-
-Direct matching:
-
-```cpp
-auto status = startup().match(
-    [](auto& value) { return 0; },
-    ryx::on<"InitFailed">([](auto& e) { return 1; }),
-    ryx::on<"ConnectFailed">([](auto& e) { return 2; }),
-    ryx::on<"ServeFailed">([](auto& e) { return 3; })
-);
-```
-
-A named runner can be consumed with `std::move`.
-
-```cpp
-auto runner = startup();
-
-ryx::Result outcome = std::move(runner);
-```
-
-There is no `.resolve()`, `.result()`, `.done()`, `.unwrap()` or `.expect()` terminal API.
-
-Composition and nested runners:
-
-Runners can contain other runners.
-
-```cpp
-auto load_config() {
-    return ryx::run<"ReadFailed">(read)
-        .msg<"Unable to read configuration">()
-        .next<"ParseFailed">(parse)
-        .msg<"Invalid configuration format">()
-        .ctx("Loading configuration");
-}
-
-auto startup() {
-    return ryx::run<"InitFailed">(init)
-        .next(load_config)
-        .next<"ConnectFailed">(connect)
-        .ctx("Starting server");
-}
-```
-
-This example assumes `init` returns a successful void outcome. Otherwise, `load_config` must accept the value produced by `init`.
-
-A child runner doesn't require another tag. Its operations already declare their failure tags.
-
-```cpp
-.next(load_config)
-```
-
-Ordinary fallible functions require a tag:
-
-```cpp
-.next<"ConnectFailed">(connect)
-```
-
-All nested runners contribute their failure types to the outer runner.
-
-The effective execution sequence is:
-
-```text
-InitFailed
-    ReadFailed
-    ParseFailed
-ConnectFailed
-```
-
-One exhaustive match handles the entire composed operation:
-
-```cpp
-auto status = startup().match(
-    [](auto& connection) { return 0; },
-
-    ryx::on<"InitFailed">([](auto& e) { return 1; }),
-    ryx::on<"ReadFailed">([](auto& e) { return 2; }),
-    ryx::on<"ParseFailed">([](auto& e) { return 3; }),
-    ryx::on<"ConnectFailed">([](auto& e) { return 4; })
-);
-```
-
-The nested runners remain typed structures internally. Their execution and failure contracts are composed into one operation.
-
-There is no fixed nesting limit imposed by Ryx. Compiler template limits, compile time and available resources remain relevant for extremely deep chains.
-
-Short-circuiting:
-
-The first failed operation stops execution.
-
-Consider:
-
-```cpp
-auto startup() {
-    return ryx::run<"InitFailed">(init)
-        .next(load_config)
-        .next<"ConnectFailed">(connect)
-        .next<"ServeFailed">(serve);
-}
-```
-
-If configuration parsing fails:
-
-```text
-init()       executed successfully
-read()       executed successfully
-parse()      failed
-connect()    skipped
-serve()      skipped
-```
-
-Only the handler associated with `ParseFailed` executes.
-
-Subsequent callbacks are never invoked. Subsequent asynchronous operations are never started.
-
-Operations completed before the failure aren't rolled back. Normal C++ RAII handles object destruction and resource cleanup.
-
-This provides the equivalent of automatic early returns throughout composed runners.
-
-Error propagation:
-
-Failures automatically propagate through nested runners.
-
-```cpp
-auto read_config() {
-    return ryx::run<"ReadFailed">(read)
-        .msg<"Unable to read configuration">()
-        .ctx("Reading settings");
-}
-
-auto setup() {
-    return ryx::run<"InitFailed">(init)
-        .next(read_config)
-        .next<"ParseFailed">(parse)
-        .ctx("Initializing application");
-}
-
-auto startup() {
-    return ryx::run<"BootFailed">(boot)
-        .next(setup)
-        .next<"ConnectFailed">(connect)
-        .ctx("Starting server");
-}
-```
-
-Assuming the initialization operations return void, a failure from `read()` propagates through all three runners.
-
-The application can render it as:
-
-```text
-Unable to read configuration [ReadFailed]
-  context: Starting server
-  context: Initializing application
-  context: Reading settings
-  cause: Permission denied
-```
-
-The original failure tag, message and cause are preserved.
-
-Parent context precedes child context. Context from a successful child doesn't leak into failures from later unrelated operations.
-
-The outermost runner handles the failure once.
-
-Composition and propagation work identically across synchronous and asynchronous runners.
-
-Exceptions escaping an operation are propagated separately through normal C++ exception mechanisms. They aren't automatically converted into tagged failures.
-
-Matching and return values:
-
-`.match()` accepts a success callback followed by one handler per failure tag.
-
-Every possible tag must be handled exactly once. Error handlers can appear in any order.
-
-Match handlers can return ordinary C++ values.
-
-Returning integers:
-
-```cpp
-auto status = load_config().match(
-    [](auto& config) { return 200; },
-    ryx::on<"ReadFailed">([](auto& e) { return 404; }),
-    ryx::on<"ParseFailed">([](auto& e) { return 400; })
-);
-```
-
-Returning custom objects:
-
-```cpp
-auto response = load_config().match(
-    [](auto& config) {
-        return Response{200, "Success"};
-    },
-    ryx::on<"ReadFailed">([](auto& e) {
-        return Response{404, e.msg()};
-    }),
-    ryx::on<"ParseFailed">([](auto& e) {
-        return Response{400, e.msg()};
-    })
-);
-```
-
-Returning void:
-
-```cpp
-load_config().match(
-    [](auto& config) { display(config); },
-    ryx::on<"ReadFailed">([](auto& e) { log(e); }),
-    ryx::on<"ParseFailed">([](auto& e) { log(e); })
-);
-```
-
-All handlers must agree on their output value type.
-
-Returning an integer from one handler and a string from another produces a compilation error. Heterogeneous outputs can be represented explicitly through a common `std::variant` type.
-
-A match can also return a `ryx::Result` or `std::expected` if all handlers return that same type.
-
-| Type | Tagged operation | Match handler |
-|---|---|---|
-| Primitive values | No | Yes |
-| Strings | No | Yes |
-| Custom objects | No | Yes |
-| void | No | Yes |
-| std::expected | Yes | Yes |
-| ryx::Result | Yes | Yes |
-| task wrapping a fallible outcome | Yes | Yes |
-| task wrapping an ordinary value | No | Yes |
-| Child runner | Via untagged next | |
-
-Move-only payloads and causes are supported.
-
-Rendering failures:
-
-If the operations use `std::errc` as their error type:
-
-```cpp
-auto report = [](const auto& e) {
-    std::println("{} [{}]", e.msg(), e.tag());
-
-    for (const auto& ctx : e.ctx) {
-        std::println("  context: {}", ctx);
-    }
-
-    std::println("  cause: {}",
-        std::make_error_code(e.cause).message());
-
-    return 1;
-};
-```
-
-Use it across multiple tags:
-
-```cpp
-auto status = load_config().match(
-    [](auto& config) { return 0; },
-    ryx::on<"ReadFailed">(report),
-    ryx::on<"ParseFailed">(report)
-);
-```
-
-Example output:
-
-```text
-Unable to read configuration [ReadFailed]
-  context: Loading configuration
-  cause: Permission denied
-```
-
-The application can instead produce HTTP responses, exit codes, structured logs, telemetry or another application-specific representation.
-
-Asynchronous execution:
-
-An ordinary asynchronous operation returns a `ryx::task` containing a fallible outcome.
-
-```cpp
-auto fetch_user() {
-    return ryx::run<"TokenFailed">(read_token)
-        .next<"FetchFailed">(fetch_user_async)
-        .msg<"Unable to fetch user">()
-        .next<"ParseFailed">(parse_user)
-        .ctx("Loading user");
-}
-```
-
-The first and third operations are synchronous. The second is asynchronous.
-
-Ryx detects this automatically and makes the entire runner asynchronous.
-
-```cpp
-auto outcome = co_await fetch_user();
-```
-
-There is no need to manually await individual runner stages.
-
-Nested asynchronous runners work the same way:
-
-```cpp
-auto startup() {
-    return ryx::run<"InitFailed">(init)
-        .next(fetch_user)
-        .next<"SaveFailed">(save_user_async)
-        .ctx("Starting application");
-}
-```
-
-Assuming the initialization produces void, the execution sequence is:
-
-```text
-init()
-read_token()
-await fetch_user_async()
-parse_user()
-await save_user_async()
-```
-
-If fetching fails:
-
-```text
-Unable to fetch user [FetchFailed]
-  context: Starting application
-  context: Loading user
-  cause: Connection timed out
-```
-
-Parsing and saving never execute.
-
-Ryx uses one executor coroutine for the composed asynchronous pipeline, plus the actual user coroutines.
-
-It doesn't introduce an internal scheduler, worker pool or automatic parallelism.
-
-Asynchronous match handlers:
-
-Match handlers can also be asynchronous independently of the runner stages.
-
-```cpp
-auto status = co_await load_config().match(
-    [](auto& config) {
-        return 200;
-    },
-
-    ryx::on<"ReadFailed">(
-        [](auto& e) -> ryx::task<int> {
-            co_await report_error(e);
-            co_return 404;
-        }
-    ),
-
-    ryx::on<"ParseFailed">([](auto& e) {
-        return 400;
-    })
-);
-```
-
-A single asynchronous handler promotes the complete match to a lazy asynchronous task.
-
-Both synchronous and asynchronous handlers must agree on their underlying output type.
-
-Intermediate values and failures remain alive through asynchronous suspension until their consumers finish.
-
-Direct result inspection:
-
-Matching is optional.
-
-```cpp
-ryx::Result outcome = load_config();
-
-if (outcome) {
-    use(*outcome);
-}
-else {
-    std::visit([](const auto& failure) {
-        report(failure);
-    }, outcome.error());
-}
-```
-
-The resulting error type is a `std::variant` of every possible tagged failure.
-
-For the configuration runner, conceptually:
-
-```cpp
-using ConfigOutcome = ryx::Result<
-    Config,
-    std::variant<
-        ryx::Failure<
-            "ReadFailed",
-            ReadError,
-            "Unable to read configuration"
-        >,
-        ryx::Failure<
-            "ParseFailed",
-            ParseError,
-            "Invalid configuration format"
-        >
-    >
->;
-```
-
-The compiler constructs this type automatically.
-
-Direct `.match()` can dispatch failures without constructing this combined variant.
-
-Performance:
-
-Ryx is designed to impose minimal overhead compared with handwritten C++ error propagation.
-
-The compiler generates direct templated function calls and ordinary conditional branches.
-
-Tags and static messages don't require runtime string comparisons, hashing, registration or per-instance storage.
-
-Synchronous runners don't allocate executor frames.
-
-Context-free runners have no context vector.
-
-Ryx's architecture is based on compile-time composition.
-
-A runner stores its callable operations by value. Its type contains the successful output type and every possible failure type.
-
-When execution begins, the compiler-generated pipeline checks each outcome and either passes its value forward or dispatches its original failure.
-
-The implementation uses static dispatch and preserves typed causes. Runtime tag lookup and type-erased callback machinery aren't required.
-
-Nested runners compose reusable operations without forcing intermediate result materialization or intermediate error handlers.
-
-A complete application operation can therefore be expressed as:
-
-```cpp
-auto deploy() {
-    return ryx::run<"InitFailed">(initialize)
-        .next(load_config)
-        .next(authenticate)
-        .next<"DeployFailed">(deploy_async)
-        .msg<"Deployment failed">()
-        .ctx("Deploying service");
-}
-```
-
-Every underlying operation retains its failure identity. The final caller receives a complete typed error contract and handles the outcome at the appropriate application boundary.
-
-
--> Tags are entirely compile-time
-auto config() {
-    return ryx::run<"ReadFailed">(read)
-        .next<"ParseFailed">(parse)
-        .next<"ValidateFailed">(validate);
-}
-
-
-You invent tags on the spot. No enum, registration or string lookup.
-
-The compiler knows every possible failure type, even when multiple operations return the same underlying error type.
-
-Misspell a tag in .match() and compilation fails.
-
-
-
--> auto deploy() {
-    return ryx::run<"InitFailed">(initialize)
-        .next(load_config)
-        .next(authenticate)
-        .next<"DeployFailed">(deploy_async)
-        .msg<"Deployment failed">()
-        .ctx("Deploying service");
-}
-
-
-You can compose increasingly large systems while retaining every underlying failure type, automatic propagation, exhaustive matching and sequential async execution.
-
-
--> Zero-overhead, compile-time verified error pipelines for C++23. Fuses sync operations and coroutines into a single flat state machine with exhaustive failure matching and zero-allocation context breadcrumbs.
-
-compile-time execution engine that fuses heterogeneous sync and async steps into a single, flat, zero-overhead state machine.
-
--> Instead of nesting if (!res) return std::unexpected(...) checks or merging distinct errors into a single flat enum, ryx lets you chain fallible steps together, attach compile-time string tags to each step, accumulate contextual breadcrumbs on failure, and exhaustively pattern-match on every possible failure mode at the end.
-
-
-FixedString<N>: Uses C++20/23 non-type template parameters (NTTPs) so string literals like "parse" or "load_config" become part of the C++ type system.
-
-Duplicate Tag Prevention: Tags<Entries...> uses multiple inheritance (TagSet inheriting from TagKey<Tag>...) to enforce at compile time that every stage in a pipeline has a unique tag ("ryx requires unique tags across the chain").
-
-
-Exhaustive .match(...): When resolving a pipeline with .match(ok_handler, ryx::on<"tag1">(...), ...), Tags::COVERS<Arms...> verifies via pointer convertibility that you provided exact 1-to-1 coverage for every failure tag produced by the chain—and that every branch returns the same type.
-
-
-Automatic Async Promotion: If any stage or .match handler returns a ryx::task<T>, the entire chain promotes to ASYNC = true. It becomes co_await-able and executes inside AsyncExecutor::run using a C++17 fold expression ((co_await StepAwaiter<Run, I>{run} && ...)), short-circuiting as soon as any step fails.
-
-Flat Coroutine State (AsyncRun & Held<T>): Rather than allocating nested coroutines for nested sub-pipelines (.next(sub_chain_fn)), Execution<Plan, Error> flattens the entire pipeline tree—including nested child chains—into a single contiguous struct (StepRef indexed at compile time via locate<I>()). Held<T> manages aligned raw storage (std::byte) with placement-new so immovable awaiters and std::expected values live directly inside the single outer coroutine frame.
-
-
-Lazy Error Context Breadcrumbs (context.hpp)
-Attaching .ctx("...") stores context frames on the chain.
-
-While the pipeline succeeds, context pointers are merely passed down the stack as a lightweight singly-linked list (Context nodes) with zero heap allocations on the hot path.
-
-Only when a step actually fails does _collect_context() walk the linked list to materialize the std::vector<std::string> breadcrumb trail inside Failure<Tag, E, Message>.
-
-
-
--> it treats a pipeline as a static compile-time tree of types, rather than a runtime list of type-erased callbacks (std::function).
-
-Because the compiler knows the exact sequence of stages, their return types, and whether they are sync or async before the program ever runs, ryx can lay out all memory in advance and compile away the abstraction.
-
-
--> 
-When you write ryx::run<"a">(f1).next<"b">(f2).next<"c">(f3), you are not pushing lambdas into a std::vector. You are nesting structs inside structs:
-
-C++
-
-
-Stage<
-  Stage<
-    Stage<Start, Tagged<"a", F1>>,
-    Tagged<"b", F2>
-  >,
-  Tagged<"c", F3>
->
-[[no_unique_address]] Everywhere: Every Stage, Tagged operation, and Arm marks its callable and empty states (Start, Empty) with [[no_unique_address]]. If your stages use stateless lambdas or function pointers, a 5-stage Chain object takes 1 byte on the stack—the exact same size as an empty struct.
-
-Zero Type Erasure: There are no virtual functions (virtual) and no std::function wrappers. Every .next() call is a direct, inlineable template call.
-
-
-Why Synchronous Chains Have Zero Overhead
-If none of your stages return a ryx::task<T>, Chain::ASYNC evaluates to false at compile time.
-
-When you convert the chain to Result or call .match(), it runs Stage::sync:
-
-It walks from I = 0 to COUNT using compile-time recursion (sync<R, I + 1>).
-
-Each step evaluates auto outcome = _invoke(op.fn, input).
-
-If outcome is an error, it immediately invokes route.error(failure) and unwinds the stack—skipping all remaining stages.
-
-Because every call is a static template instantiation, an optimizing compiler (GCC/Clang with -O2/-O3) inlines the entire pipeline into a flat sequence of if (!res) goto error; jumps—identical to hand-written C++ code.
-
-
--> Lazy Context Breadcrumbs (Zero Cost on the Happy Path)
-Error context strings (.ctx("loading user profile")) are notoriously expensive in libraries that eagerly format or copy strings at every layer. ryx makes them pay-as-you-fail:
-
-No Context = Zero Bytes: If a chain never calls .ctx(), Chain<Pipeline, false> replaces std::vector<std::string> _ctx with Empty ([[no_unique_address]]).
-
-Singly-Linked Stack Nodes: When .ctx() is used, entering a nested sub-chain doesn't merge vectors. It creates a stack-allocated Context{frames, parent_ptr} node pointing to the outer chain's Context.
-
-Materialize Only on Failure: Only when an operation actually returns an error does _collect_context() walk the parent pointers to allocate and populate the std::vector<std::string> inside Failure. Even better: if only one scope had context frames, _collect_context() moves that single vector directly (return std::move(*only)) without copying strings.
-
-
-
--> Every operation receives the successful output of the previous operation. If any operation fails, all the subsequent operations are skipped.
-
-The compiler knows every possible failure type before the program runs.
-
-When you write:
-auto chain = ryx::run<"A">(first)
-    .next<"B">(second)
-    .next<"C">(third);
-
-
-Nothing has executed yet.
-
-Internally, the compiler constructs a nested type approximately like this:
-Chain<
-    Stage<
-        Stage<
-            Stage<Start, OperationA>,
-            OperationB
-        >,
-        OperationC
-    >
->
-
-
-Each Stage stores its previous stage and its own callable.
-
-The chain also knows:
-- The final successful value type.
-- Every possible failure type.
-- Whether any stage is asynchronous.
-Execution starts when you call .match(), assign the synchronous chain to a ryx::Result, or co_await the asynchronous chain.
-
-
-Composition means putting reusable chains inside other chains.
-auto load_config()
-{
-    return ryx::run<"ReadFailed">(read_file)
-        .next<"ParseFailed">(parse_config);
-}
-
-auto startup()
-{
-    return ryx::run<"InitFailed">(initialize)
-        .next([] {
-            return load_config();
-        })
-        .next<"ConnectFailed">(connect);
-}
-
-
-# ryx
-
-
-ryx is a **C++23 library for typed error handling**. It joins fallible functions and coroutines while preserving each operation's error type. The first failure stops the chain and carries a compile-time tag that tells the caller where it happened.
-
-ryx is header-only and works with **exceptions and RTTI disabled.**
-
-## Demo: A client in three steps
-
-Suppose the application already has `read_file`, `parse_port`, and `connect_port`. All three return `std::expected` and each has its own error type. This uses them directly.
+A chain is a static tree of types. The compiler knows every stage, every return type, every possible failure, and whether the chain is sync or async, before the program runs.
 
 ```cpp
 #include <ryx/ryx.hpp>
@@ -934,7 +50,8 @@ int client_status(std::string_view path)
 {
   return client_chain(path).match(
       [](Socket&) { return 0; },
-      // match is exhaustive. removing an arm (or having a typo in the tag, i.e "ReadFled") makes this call fail to compile.
+      // match is exhaustive. Removing an arm, or a typo in a tag ("ReadFled"),
+      // makes this call fail to compile.
       ryx::on<"ReadFailed">([](const auto& failure) {
         return failure.cause == IoError::permission_denied ? 2 : 1;
       }),
@@ -943,49 +60,89 @@ int client_status(std::string_view path)
 }
 ```
 
-If parsing fails, the connection is never attempted. The parse handler receives a `ryx::Failure<"ParseFailed", JsonError>`. Its `cause` is the original `JsonError` and its `ctx` contains `"starting client"`. The handler decides what the caller should see. Here it returns an exit status.
+`read_file`, `parse_port` and `connect_port` are plain application functions returning `std::expected`, each with its own error type. They're used as they are. There are no wrapper types, no conversion functions and no combined error enum.
 
-## But Why? The issues with error handling in modern C++
+If parsing fails, the connection is never attempted. The parse handler receives a `ryx::Failure<"ParseFailed", JsonError>`. Its `cause` is the original `JsonError` and its `ctx` contains `"starting client"`. The handler decides what the caller sees. Here it returns an exit status.
 
-I'll discuss my issues with exceptions, and then we'll go through my issues with `std::expected` which is supposed to solve the exceptions issue.
+## Table of contents
+
+- [Overview](#overview)
+- [Why](#why)
+  - [Exceptions](#exceptions)
+  - [Existing solutions](#existing-solutions)
+  - [Where `std::expected` stops](#where-stdexpected-stops)
+  - [The same client with plain `std::expected`](#the-same-client-with-plain-stdexpected)
+  - [What ryx does](#what-ryx-does)
+- [Using ryx in a project](#using-ryx-in-a-project)
+- [API at a glance](#api-at-a-glance)
+- [Guide](#guide)
+  - [Build a chain](#build-a-chain)
+  - [Tags](#tags)
+  - [Messages](#messages)
+  - [Context](#context)
+  - [What a failure carries](#what-a-failure-carries)
+  - [Write a stage](#write-a-stage)
+  - [Run a chain](#run-a-chain)
+  - [Match](#match)
+  - [Render failures](#render-failures)
+  - [Short-circuiting](#short-circuiting)
+  - [Put one chain inside another](#put-one-chain-inside-another)
+  - [Error propagation](#error-propagation)
+  - [Mixing sync and async](#mixing-sync-and-async)
+  - [Async match handlers](#async-match-handlers)
+  - [Inspect the outcome directly](#inspect-the-outcome-directly)
+  - [Wrapping throwing code](#wrapping-throwing-code)
+- [Compile-time guarantees](#compile-time-guarantees)
+- [How it works](#how-it-works)
+  - [A chain is a type](#a-chain-is-a-type)
+  - [Tags and exhaustive match](#tags-and-exhaustive-match)
+  - [Sync chains](#sync-chains)
+  - [Async chains](#async-chains)
+  - [Lazy context breadcrumbs](#lazy-context-breadcrumbs)
+- [Performance](#performance)
+- [Lifetimes and ownership](#lifetimes-and-ownership)
+- [Non-goals and limits](#non-goals-and-limits)
+- [License](#license)
+
+## Why
+
+I have issues with exceptions. Then I have issues with `std::expected`, which is supposed to fix exceptions.
 
 ### Exceptions
 
-Say I'm starting a client. I have to read a config file, parse it, and open a connection. If the file can't be read, I want to stop there and tell the caller what happened. With exceptions, a function like `Config load(const Path& path)` tells me what I get when it works. To figure out what I need to catch, I have to look at what it calls. If a dependency starts throwing a new type, the signature stays the same. My existing catches can still compile, and the new exception can travel past them. If it reaches the top of the thread uncaught, the process terminates.
+Say I'm starting a client. I read a config file, parse it, and open a connection. If the file can't be read, I stop there and tell the caller what happened.
 
-**What happens on the way up?** Say the socket wrapper catches a timeout and logs it before rethrowing. The connection code does the same, then startup, the service layer, and the request handler. My monitoring now sees five reports for one failed request. If the connection code catches the timeout and returns a default as though it connected, the request handler may never see a failure at all. If a layer throws a new exception with its own message and drops the original cause, I get the report and lose the timeout that explains it. The same problem shows up in Python, JS and Java.
+**The signature hides the failures.** `Config load(const Path& path)` tells me what I get on success. To know what to catch, I have to read what it calls. When a dependency starts throwing a new type, the signature stays the same, my existing catches still compile, and the new exception passes straight through them. If it reaches the top of the thread uncaught, the process terminates.
 
-There are build and runtime costs too. A throw can mean a handler search and stack unwinding, which runs destructors along the way.
+**Every layer touches the failure on the way up.** Say the socket wrapper catches a timeout, logs it and rethrows. The connection code does the same, then startup, the service layer and the request handler. Monitoring sees five reports for one failed request. If the connection code swallows the timeout and returns a default, the request handler never sees a failure. If a layer throws a new exception with its own message and drops the original, I get a report and lose the timeout that explains it. Python, JS and Java have the same problem.
 
-Another problem for example, is that a coroutine adds another boundary. The operation can fail after the call that created it has returned, and the promise controls where the exception goes. `ryx::task` for example saves it and rethrows it **ONLY** when awaited. If I want the exception in the same exhaustive match as the rest of the client's failures, I catch it at the operation and return it as a typed error.
+**Throwing costs.** A throw means a handler search and stack unwinding, which runs destructors along the way.
 
-### Solutions?
+**Coroutines add a boundary.** The operation can fail after the call that created it has returned, and the promise controls where the exception goes. `ryx::task` stores it and rethrows it only on `co_await`. To get the exception into the same exhaustive match as the other failures, I catch it at the operation and return it as a typed error.
 
-Google's C++ style guide rules out exceptions. The guide ties that choice to the cost of making existing code exception-safe. 
+### Existing solutions
 
-Abseil gives APIs `absl::Status` for an operation's outcome and `absl::StatusOr<T>` when success carries a value. A status gives the caller a common error code and diagnostic message. That gives teams a shared format they can return across API boundaries. 
+Google's C++ style guide rules out exceptions. The guide ties that choice to the cost of making existing code exception-safe.
 
-`Boost.Outcome` has `result<T, E>` that carries a value or a typed error. `BOOST_OUTCOME_TRY` returns the failure from the enclosing function or gives the next line the success value. That takes care of the repeated early-return check. 
+Abseil gives APIs `absl::Status` for an operation's outcome and `absl::StatusOr<T>` when success carries a value. A status carries a common error code and a diagnostic message, a shared format that teams return across API boundaries.
 
-And so on. But, it turns out, C++23 kind of solved it??
+`Boost.Outcome` has `result<T, E>`, which holds a value or a typed error. `BOOST_OUTCOME_TRY` returns the failure from the enclosing function or hands the success value to the next line, which removes the repeated early-return check.
 
-## Some problems with `std::expected`
+C++23 added a standard answer: `std::expected`.
 
-C++23 gives a standard result type in `std::expected<T, E>`. 
+### Where `std::expected` stops
 
-Now I can share it across libraries with different error types. Now I can look at the read function and see that it returns an `IoError` on failure. 
+`std::expected<T, E>` is a standard result type. I can share it across libraries with different error types, and I can read a signature and see that the read function returns an `IoError`.
 
-But the parse function might return a `JsonError`, and the connection function might return a `NetError`. Each signature makes sense on its own. Say we put them in one workflow and `std::expected::next()` requires the same error type at every step. So what should startup return? I could pick `std::expected<Socket, StartupError>`, but then I have to define `StartupError`, decide how it holds those causes, and write the conversions.
+The trouble starts when steps with different errors go into one workflow. Parse returns a `JsonError`, connect returns a `NetError`, and `and_then` requires the same error type at every step. So startup has to return something like `std::expected<Socket, StartupError>`, which means I define `StartupError`, decide how it holds the causes, and write the conversions. Even when every stage uses a plain enum, the whole workflow needs its own representation.
 
-A stage can use a simple enum and I still need a representation for the whole workflow.
+C++23 has no equivalent of Rust's `?` operator, so I do the conversion by hand at every call: read, check, return early. Seems Go'ish a bit, doesn't it?
 
-C++23 has no equivalent to Rust's `?` operator, so with explicit checks I have to do that conversion at each call. Read the file, check the result, and return early if it failed. Seems Go'ish a bit doesn't it? 
+The combined error also has to record which operation failed. If parsing and connecting both return `std::errc::invalid_argument`, the code alone doesn't say which input to fix. A diagnostic like "the client was starting up and failed while parsing its configuration" means carrying that context next to the original error as well.
 
-Then I have to do it again for parsing and the connection. The combined error also has to record which operation failed. If parsing and connecting both return `std::errc::invalid_argument`, the code on its own leaves me guessing which input to fix. If I want a diagnostic that says the client was starting up and failed while parsing its configuration, I have to carry that context with the original error too.
+### The same client with plain `std::expected`
 
-## The same client with plain `std::expected`
-
-These are the application types and functions used in the opening example.
+The application types and functions behind the opening example:
 
 ```cpp
 #include <expected>
@@ -1003,7 +160,7 @@ std::expected<int, JsonError> parse_port(std::string_view json);
 std::expected<Socket, NetError> connect_port(int port);
 ```
 
-An implementation using plain `std::expected` supplies its own operation identifier and combined cause type. Then each error check translates the cause at the point of failure.
+A plain `std::expected` implementation supplies its own operation identifier and combined cause type, and every error check translates the cause at the point of failure:
 
 ```cpp
 #include <utility>
@@ -1058,21 +215,74 @@ int client_status_manually(std::string_view path)
 }
 ```
 
-See? That's the problem.
+The manual version needs its own error struct, its own operation enum and its own variant. Every call site repeats the early return. The `std::get` at the bottom compiles even when the alternative is wrong, and nothing records what the application was doing when it failed.
 
-## What ryx does
+### What ryx does
 
 `ryx` makes working with `std::expected` way easier. Way better DX.
 
-The opening example keeps the three application functions as they are. ryx uses the tags to build the combined failure type and checks the match arms against that same set of tags. The chain gives you the short-circuit behavior of Rust's `?`, and `.ctx()` records what the application was doing when it failed.
+The opening example keeps the three application functions untouched. Ryx builds the combined failure type from the tags and checks the match arms against that same set of tags. The chain short-circuits like Rust's `?`, and `.ctx()` records what the application was doing when it failed, the same idea as `anyhow`'s `context`.
 
-`ctx` if you're familiar with `ænyhow` ctx.
+Am I brainrotted with Rust? No, this is a problem that needs fixing.
 
-Am I brainrotted with Rust? No actually this is a problem that needs fixing.
+- Steps with different error types chain together with no combined error type.
+- Every step gets a compile-time string tag, so failures stay distinguishable when two steps return the same error type.
+- Every tagged step can carry a compile-time message.
+- `.ctx()` accumulates breadcrumbs describing the larger operation.
+- `.match()` is exhaustive over every possible failure, enforced by the compiler.
+- Sync and async steps mix in one chain with no manual awaiting.
+- Chains nest inside chains and keep every underlying failure type.
+- Causes keep their original type, including move-only types.
 
-## Build a chain
+## Using ryx in a project
 
-A chain is a value that describes a job you want to run. The job of loading a port has two steps. Read the configuration file, then parse the port from its contents. The parser needs the text from the read, so it should only run if the read succeeds.
+Ryx is header-only. Include `<ryx/ryx.hpp>` and compile with a C++23 compiler and standard library.
+
+Point the compiler at the checkout's `include/` directory:
+
+```bash
+c++ -std=c++23 -I path/to/ryx/include main.cpp
+```
+
+With CMake, add the checkout as a subdirectory and link `ryx::ryx`:
+
+```cmake
+add_subdirectory(ryx)
+target_link_libraries(my_app PRIVATE ryx::ryx)
+```
+
+Ryx depends on nothing beyond the C++ standard library and compiles with `-fno-exceptions -fno-rtti`.
+
+> [!NOTE]
+> With exceptions disabled, use explicit failure values (`ryx::err(...)`) everywhere. Exception-enabled code is covered in [wrapping throwing code](#wrapping-throwing-code).
+
+## API at a glance
+
+| API | Purpose |
+|---|---|
+| `ryx::run<"Tag">(fn)` | Start a chain |
+| `.next<"Tag">(fn)` | Append a fallible operation |
+| `.next(fn)` | Compose a child chain |
+| `.msg<"Text">()` | Attach an optional compile-time error message |
+| `.ctx(text)` | Attach diagnostic context |
+| `.match(ok, errors...)` | Exhaustively handle the outcome |
+| `ryx::on<"Tag">(fn)` | Handle one specific failure |
+| `ryx::Result<T, E>` | Typed result, wraps `std::expected` |
+| `ryx::task<T>` | Lazy, move-only asynchronous task |
+| `ryx::ok(value)` | Successful value |
+| `ryx::ok()` | Successful void |
+| `ryx::err(cause)` | Failed operation |
+| `ryx::Failure<Tag, E, Message>` | The failure a handler receives |
+
+A failure exposes `failure.tag()`, `failure.msg()`, `failure.cause` and `failure.ctx`.
+
+There is no `.resolve()`, `.result()`, `.done()`, `.unwrap()` or `.expect()`. A chain is consumed by assigning it to a `ryx::Result`, by `.match()`, or by `co_await`.
+
+## Guide
+
+### Build a chain
+
+A chain is a value describing a job. Loading a port takes two steps: read the configuration file, then parse the port from its contents. The parser needs the text from the read, so it only runs if the read succeeds.
 
 ```cpp
 auto config_port_chain(std::string_view path)
@@ -1083,17 +293,61 @@ auto config_port_chain(std::string_view path)
 }
 ```
 
-`ryx::run<"ReadFailed">(...)` sets up the first call. It takes a callable with no arguments, so a lambda captures the path and calls `read_file(path)` when needed. `.next<"ParseFailed">(parse_port)` says what to do with the text if the read succeeds. Calling `config_port_chain` gives you the chain. The read and the parse are both still waiting to run. That's what lazy means here.
+`ryx::run<"ReadFailed">(...)` sets up the first call. It takes a callable with no arguments, so a lambda captures the path and calls `read_file(path)` when needed. `.next<"ParseFailed">(parse_port)` says what to do with the text if the read succeeds.
 
-Once the chain runs, a failed read skips the parser. That's short-circuiting. Every successful step gives the next one its value as an lvalue. A successful `void` step just lets the chain continue and the next callable takes no arguments.
+Calling `config_port_chain` returns the chain. The read and the parse are both still waiting to run. Creating a chain executes nothing. The returned object describes the operations, and it can be composed further or consumed.
 
-### Why give each step a tag?
+Every successful step passes its value to the next one as an lvalue. A successful `void` step lets the chain continue and the next callable takes no arguments. Value type and error type can change between steps:
 
-`"ReadFailed"` and `"ParseFailed"` name the operations that can fail. The name matters even when two functions use the same error type. If both return `std::errc::invalid_argument`, the code is the same and the action you take can differ. A tag lets you tell which one returned it.
+```cpp
+// read:     expected<string, ReadError>
+// parse:    expected<Config, ParseError>
+// validate: expected<void, ValidationError>
+// connect:  expected<Connection, NetworkError>
 
-ryx attaches the tag to the original error. A parse failure in this example has type `ryx::Failure<"ParseFailed", JsonError>`. Its `tag()` returns `"ParseFailed"` and its `cause` is the `JsonError` from `parse_port`. When you use `.match()`, the compiler checks your handler names against the tags in the chain. Writing `"ParseFaled"` in the handler leaves `"ParseFailed"` unhandled and the code fails to compile.
+auto startup() {
+    return ryx::run<"ReadFailed">(read)
+        .next<"ParseFailed">(parse)
+        .next<"ValidateFailed">(validate)
+        .next<"ConnectFailed">(connect);
+}
+```
 
-### Attach an error message
+Validation returns `void`, so `connect` takes no argument.
+
+### Tags
+
+Tags identify individual fallible operations. You declare them at the call site. They need no enum, class, namespace, registry or prior declaration.
+
+```cpp
+auto config() {
+    return ryx::run<"ReadFailed">(read)
+        .next<"ParseFailed">(parse)
+        .next<"ValidateFailed">(validate);
+}
+```
+
+Tags are compile-time strings encoded into the failure type. Nothing is compared, hashed, looked up or registered at runtime.
+
+A tag matters most when two functions share an error type. If both return `std::errc::invalid_argument`, the code is identical but the right response can differ, and the tag says which operation returned it:
+
+```cpp
+ryx::run<"ReadFailed">(read)
+    .next<"WriteFailed">(write);
+```
+
+Both operations could return `std::expected<T, std::errc>`. The compiler still distinguishes `ReadFailed` from `WriteFailed`.
+
+Ryx attaches the tag to the original error. A parse failure in the opening example has type `ryx::Failure<"ParseFailed", JsonError>`. Its `tag()` returns `"ParseFailed"` and its `cause` is the `JsonError` that `parse_port` returned.
+
+**Tags must be unique across the entire composed chain, nested children included.** Misspelled tags, duplicate tags, unknown match arms and missing match arms are compilation errors.
+
+> [!NOTE]
+> The library doesn't provide editor autocomplete for arbitrary string-literal tags. Compile-time validation doesn't depend on the editor.
+
+### Messages
+
+A message is an optional human-readable description attached to one tagged operation. The tag identifies the operation and the message describes its failure.
 
 ```cpp
 auto config_chain(std::string_view path)
@@ -1106,81 +360,169 @@ auto config_chain(std::string_view path)
 }
 ```
 
-`.msg<"...">()` attaches one optional, nonempty compile-time message to the
-latest tagged operation. A second message for the same operation or a message
-on an untagged child chain fails to compile. Context calls do not reset the
-message slot.
+`.msg<"...">()` attaches one optional, non-empty compile-time message to the latest tagged operation.
 
-`failure.msg()` returns a static string view, empty when no message was attached.
-The message occupies no per-instance storage. An explicitly typed error handler
-for a stage with a message takes `ryx::Failure<Tag, E, Message>&` (or a const
-reference). Generic `auto&` handlers work with either form. The original typed
-cause remains in `failure.cause`.
-
-### Add context for the caller
-
-`.ctx("loading the listen port")` tells the caller why the program was reading and parsing that file. The tag identifies the failed step. The context describes the larger job it happened in. That lets you reuse the same read function in different parts of an application and still see what each call was trying to do.
-
-`.ctx(text)` copies the text into the chain. A failure carries the attached strings in `failure.ctx`. Attach any number of strings in the order you want to read them.
-Context applies to the entire chain, regardless of where the calls appear.
-When a child chain fails, the parent context comes before the child's context.
-A successful child's context is not carried into later stages. A chain with
-no context has no context vector. The first `.ctx()` changes the chain type.
-
-## Run the chain
-
-Return a chain directly to keep composing it. Assign a synchronous chain to `ryx::Result` to execute it, use `.match()` to handle the outcome, or await an asynchronous chain directly.
-
-### Return an outcome
+- Messages are compile-time strings like tags. They take no per-instance storage and no heap allocation.
+- The text is available through `failure.msg()`, a static string view. It's empty when no message was attached.
+- Each tagged operation accepts at most one message. A second one fails to compile.
+- An explicitly empty `.msg<"">()` is rejected.
+- A message on an untagged child chain fails to compile. The child's operations carry their own.
+- `.ctx()` calls don't reset the message slot.
 
 ```cpp
-#include <variant>
+// compiles
+ryx::run<"ReadFailed">(read)
+    .msg<"Unable to read file">()
+    .next<"ParseFailed">(parse)
+    .msg<"Invalid file format">();
 
-using ConfigPort = ryx::Result<
-    int, std::variant<ryx::Failure<"ReadFailed", IoError>,
-                      ryx::Failure<"ParseFailed", JsonError>>>;
+// does not compile: two messages on one operation
+ryx::run<"ReadFailed">(read)
+    .msg<"Unable to read file">()
+    .msg<"Another message">();
+```
 
-ConfigPort load_port(std::string_view path)
-{
-  return config_port_chain(path);
+An explicitly typed error handler for a stage with a message takes `ryx::Failure<Tag, E, Message>&` or a const reference. Generic `auto&` handlers work with both forms.
+
+### Context
+
+Context describes the larger operation a failure happened in. The tag identifies the failed step and the context says what the program was trying to do. The same read function can be reused across an application and every failure still shows what that call was for.
+
+```cpp
+auto config() {
+    return ryx::run<"ReadFailed">(read)
+        .msg<"Unable to read configuration">()
+        .ctx("Loading settings")
+        .ctx("Starting application");
 }
 ```
 
-Use class template argument deduction when the return type is already known
-from the chain:
+Context can hold runtime information, unlike messages:
 
 ```cpp
-ryx::Result port = config_port_chain(path);
-```
-
-An asynchronous chain converts to a lazy `ryx::task<Outcome>` or can be awaited
-directly. A function returning that task type can return the chain itself.
-
-If the chain succeeds, the result contains the port. If it fails, the result contains one tagged failure. ryx builds that variant from the steps you declared, in their order.
-
-### Handle the outcome with `.match()`
-
-```cpp
-int config_status(std::string_view path)
-{
-  return config_port_chain(path).match(
-      [](int) { return 0; },
-      ryx::on<"ReadFailed">([](const auto&) { return 1; }),
-      ryx::on<"ParseFailed">([](const auto&) { return 2; }));
+auto config(const std::string& path) {
+    return ryx::run<"ReadFailed">([path] {
+        return read(path);
+    })
+        .msg<"Unable to read configuration">()
+        .ctx(path)
+        .ctx("Starting application");
 }
 ```
 
-The first callable handles success. The `ryx::on<"Tag">(fn)` calls supply one handler per failure tag. Exactly one handler runs and its return value becomes the result of `.match()`, so the handlers must agree on a return type. Here that's `int`. The success handler receives the port as an lvalue, or no argument if the chain succeeds with `void`. On failure the chosen handler receives the tagged error as an lvalue and can use its cause to decide what to return.
+- `.ctx(text)` copies the text into owned storage. The original doesn't need to outlive the call.
+- A chain takes any number of context strings. A failure carries them in `failure.ctx`, in the order attached. There is no fixed limit, and the stress tests processed more than 4,096 entries.
+- Context belongs to the entire chain. Its position between operations doesn't tie it to a stage. If reading fails here, both entries are available:
 
-For a named chain, use `std::move(chain)` to extend or run it. The chain stores its callables by value and keeps intermediate results alive through the final handler, including across suspension. You need to keep anything they capture by reference alive until execution finishes. If a `std::string_view` points into an intermediate result, return an owned string so the caller can use it after the chain finishes.
+  ```cpp
+  ryx::run<"ReadFailed">(read)
+      .ctx("Reading configuration")
+      .next<"ParseFailed">(parse)
+      .ctx("Starting application");
+  ```
+- When a child chain fails, the parent's context comes before the child's.
+- Context from a successful child never appears in failures from later, unrelated operations.
+- A chain that never calls `.ctx()` has no context storage. The first `.ctx()` changes the chain's type.
 
-## Write a stage
+> [!NOTE]
+> Copying a runtime string into the chain can allocate, including when the chain succeeds. Context frames are linked on the stack while the chain runs, and the final `std::vector<std::string>` is built only when a step fails. See [lazy context breadcrumbs](#lazy-context-breadcrumbs).
 
-`ryx::ok` and `ryx::err` are optional syntactic sugar. They make the two return branches read as success and failure. If a function already returns `std::expected<T, E>`, pass it straight into the chain. You can mix it with `ryx::Result<T, E>` in the same chain.
+### What a failure carries
 
-Under the hood, `ryx::Result` stores its outcome in a `std::expected`. `ryx::ok(value)` wraps the value in a success marker that `ryx::Result` accepts. `ryx::err(cause)` returns a `std::unexpected` holding that cause, so it works with either return type.
+A failure preserves four things:
 
-The same port check works either way.
+```cpp
+failure.tag()
+failure.msg()
+failure.cause
+failure.ctx
+```
+
+For example:
+
+```text
+tag:   ReadFailed
+msg:   Unable to read configuration
+cause: std::errc::permission_denied
+ctx:
+  - Starting application
+  - Loading configuration
+```
+
+The type behind it:
+
+```cpp
+ryx::Failure<
+    "ReadFailed",
+    std::errc,
+    "Unable to read configuration"
+>
+```
+
+| Member | Type | Notes |
+|---|---|---|
+| `tag()` | static string view | Compile-time tag |
+| `msg()` | static string view | Compile-time message, empty if none |
+| `cause` | the original type | Enum, struct, `std::error_code`, move-only object, `std::exception_ptr`, any suitable error type |
+| `ctx` | owned strings | Parent context first, then child |
+
+Ryx doesn't format or emit failures. Presentation belongs to the application. See [render failures](#render-failures).
+
+### Write a stage
+
+A tagged operation returns a fallible outcome. Native C++:
+
+```cpp
+std::expected<int, ReadError> read() {
+    return 42;
+}
+
+std::expected<int, ReadError> read_failing() {
+    return std::unexpected(ReadError::PermissionDenied);
+}
+```
+
+Ryx:
+
+```cpp
+ryx::Result<int, ReadError> read() {
+    return ryx::ok(42);
+}
+
+ryx::Result<int, ReadError> read_failing() {
+    return ryx::err(ReadError::PermissionDenied);
+}
+
+ryx::Result<void, ReadError> validate() {
+    return ryx::ok();
+}
+```
+
+Async stages return a task:
+
+```cpp
+ryx::task<ryx::Result<int, ReadError>> read_async() {
+    co_return ryx::ok(42);
+}
+
+// native alternative
+ryx::task<std::expected<int, ReadError>> read_async_native() {
+    co_return 42;
+}
+```
+
+`ryx::ok` and `ryx::err` are optional sugar that make the two return branches read as success and failure. A function that already returns `std::expected<T, E>` goes straight into the chain, and it can sit next to `ryx::Result<T, E>` stages in the same chain.
+
+| Native C++ | Ryx |
+|---|---|
+| `std::expected<T, E>` | `ryx::Result<T, E>` |
+| `return value;` | `return ryx::ok(value);` |
+| `return std::unexpected(error);` | `return ryx::err(error);` |
+| `return {};` for successful void | `return ryx::ok();` |
+
+`ryx::Result` stores its outcome in a `std::expected`. `ryx::ok(value)` wraps the value in a success marker that `ryx::Result` accepts. `ryx::err(cause)` returns a `std::unexpected` holding the cause, so it works with either return type.
+
+The same port check both ways:
 
 ```cpp
 #include <ryx/ryx.hpp>
@@ -1205,13 +547,243 @@ ryx::Result<int, std::errc> check_port_ryx(int port)
 }
 ```
 
-The tag comes from `run<"Tag">` or `next<"Tag">`. Pass just the original cause to `err`.
+The tag comes from `run<"Tag">` or `next<"Tag">`. `err` takes only the original cause.
 
-For a successful `void` stage, use `return {};` with `std::expected<void, E>` or `return ryx::ok();` with `ryx::Result<void, E>`. If you write a lambda with `ryx::ok(42)`, declare its return type as something like `-> ryx::Result<int, std::errc>`. The `ok` call supplies the value and the return type supplies the error type.
+Lambdas declare their return type. The `ok` call supplies the value and the return type supplies the error type:
 
-## Put one chain inside another
+```cpp
+auto config = ryx::run<"ReadFailed">(
+    []() -> ryx::Result<int, ReadError> {
+        return ryx::ok(42);
+    }
+);
+```
 
-The port lookup can also be one part of a bigger job. Say the caller has a `find_config_path` function that returns `std::expected<std::string, std::errc>`. It wants to find the path and then use the chain we already wrote.
+> [!IMPORTANT]
+> A tagged operation can't return a plain value (`int`, `std::string`, a custom object, `void`). It has to return a supported result type. The table in [match](#match) lists what's accepted where.
+
+### Run a chain
+
+Nothing runs until the chain is consumed.
+
+| To | Do |
+|---|---|
+| Get the outcome | Assign a synchronous chain to a `ryx::Result` |
+| Handle the outcome | Call `.match(...)` |
+| Run an async chain | `co_await` it |
+
+Return a chain directly to keep composing it.
+
+```cpp
+auto runner = startup();                    // nothing has executed yet
+
+ryx::Result outcome = std::move(runner);    // now it does
+```
+
+Synchronous:
+
+```cpp
+ryx::Result outcome = startup();
+```
+
+Asynchronous:
+
+```cpp
+auto outcome = co_await startup_async();
+```
+
+Direct match:
+
+```cpp
+auto status = startup().match(
+    [](auto& value) { return 0; },
+    ryx::on<"InitFailed">([](auto& e) { return 1; }),
+    ryx::on<"ConnectFailed">([](auto& e) { return 2; }),
+    ryx::on<"ServeFailed">([](auto& e) { return 3; })
+);
+```
+
+A named chain is extended or run with `std::move(chain)`.
+
+An explicit result type spells out the variant:
+
+```cpp
+using ConfigPort = ryx::Result<
+    int, std::variant<ryx::Failure<"ReadFailed", IoError>,
+                      ryx::Failure<"ParseFailed", JsonError>>>;
+
+ConfigPort load_port(std::string_view path)
+{
+  return config_port_chain(path);
+}
+```
+
+Class template argument deduction does the same job:
+
+```cpp
+ryx::Result port = config_port_chain(path);
+```
+
+On success the result holds the port. On failure it holds one tagged failure. Ryx builds that variant from the steps you declared, in their order.
+
+An async chain converts to a lazy `ryx::task<Outcome>` or is awaited directly. A function returning that task type can return the chain itself.
+
+### Match
+
+`.match()` takes a success callback followed by one `ryx::on<"Tag">(fn)` handler per failure tag.
+
+```cpp
+int config_status(std::string_view path)
+{
+  return config_port_chain(path).match(
+      [](int) { return 0; },
+      ryx::on<"ReadFailed">([](const auto&) { return 1; }),
+      ryx::on<"ParseFailed">([](const auto&) { return 2; }));
+}
+```
+
+- Every possible tag is handled exactly once. Handlers can appear in any order.
+- Exactly one handler runs and its return value becomes the result of `.match()`.
+- The success handler receives the value as an lvalue, or no argument when the chain succeeds with `void`.
+- A failure handler receives the tagged failure as an lvalue and can use its `cause` to pick a return value.
+- All handlers return the same output type. An integer from one and a string from another is a compile error. Heterogeneous outputs go through an explicit common `std::variant`.
+
+Handlers can return ordinary C++ values.
+
+Integers:
+
+```cpp
+auto status = load_config().match(
+    [](auto& config) { return 200; },
+    ryx::on<"ReadFailed">([](auto& e) { return 404; }),
+    ryx::on<"ParseFailed">([](auto& e) { return 400; })
+);
+```
+
+Custom objects:
+
+```cpp
+auto response = load_config().match(
+    [](auto& config) {
+        return Response{200, "Success"};
+    },
+    ryx::on<"ReadFailed">([](auto& e) {
+        return Response{404, e.msg()};
+    }),
+    ryx::on<"ParseFailed">([](auto& e) {
+        return Response{400, e.msg()};
+    })
+);
+```
+
+`void`:
+
+```cpp
+load_config().match(
+    [](auto& config) { display(config); },
+    ryx::on<"ReadFailed">([](auto& e) { log(e); }),
+    ryx::on<"ParseFailed">([](auto& e) { log(e); })
+);
+```
+
+A match can also return a `ryx::Result` or `std::expected` when every handler returns that same type.
+
+| Type | Tagged operation | Match handler |
+|---|---|---|
+| Primitive values | No | Yes |
+| Strings | No | Yes |
+| Custom objects | No | Yes |
+| `void` | No | Yes |
+| `std::expected` | Yes | Yes |
+| `ryx::Result` | Yes | Yes |
+| `task` wrapping a fallible outcome | Yes | Yes |
+| `task` wrapping an ordinary value | No | Yes |
+| Child chain | Via untagged `.next(fn)` | n/a |
+
+Move-only payloads and causes are supported.
+
+### Render failures
+
+Ryx hands you the failure and leaves presentation to the application. With `std::errc` as the error type:
+
+```cpp
+auto report = [](const auto& e) {
+    std::println("{} [{}]", e.msg(), e.tag());
+
+    for (const auto& ctx : e.ctx) {
+        std::println("  context: {}", ctx);
+    }
+
+    std::println("  cause: {}",
+        std::make_error_code(e.cause).message());
+
+    return 1;
+};
+```
+
+One handler across several tags:
+
+```cpp
+auto status = load_config().match(
+    [](auto& config) { return 0; },
+    ryx::on<"ReadFailed">(report),
+    ryx::on<"ParseFailed">(report)
+);
+```
+
+```text
+Unable to read configuration [ReadFailed]
+  context: Loading configuration
+  cause: Permission denied
+```
+
+The same data can become an HTTP response, an exit code, a structured log or telemetry.
+
+### Short-circuiting
+
+The first failed operation stops execution.
+
+```cpp
+auto startup() {
+    return ryx::run<"InitFailed">(init)
+        .next(load_config)
+        .next<"ConnectFailed">(connect)
+        .next<"ServeFailed">(serve);
+}
+```
+
+When configuration parsing fails:
+
+```text
+init()       executed successfully
+read()       executed successfully
+parse()      failed
+connect()    skipped
+serve()      skipped
+```
+
+Only the `ParseFailed` handler runs. Later callbacks are never invoked and later async operations are never started.
+
+```mermaid
+flowchart LR
+    A(["execute"]) --> B["init"] --> B1{"ok?"}
+    B1 -->|"yes"| C["read"] --> C1{"ok?"}
+    C1 -->|"yes"| D["parse"] --> D1{"ok?"}
+    D1 -->|"yes"| E["connect"] --> E1{"ok?"}
+    E1 -->|"yes"| OK(["success handler"])
+    B1 -->|"no"| H1(["on InitFailed"])
+    C1 -->|"no"| H2(["on ReadFailed"])
+    D1 -->|"no"| H3(["on ParseFailed"])
+    E1 -->|"no"| H4(["on ConnectFailed"])
+```
+
+This is automatic early return across the whole composed chain.
+
+Completed operations aren't rolled back. RAII handles destruction and cleanup.
+
+### Put one chain inside another
+
+Composition puts reusable chains inside other chains. Say the caller has a `find_config_path` function returning `std::expected<std::string, std::errc>`. It finds the path, then runs the chain we already wrote.
 
 ```cpp
 auto configured_port_chain()
@@ -1222,16 +794,173 @@ auto configured_port_chain()
 }
 ```
 
-Use `.next(fn)` without a tag when the function returns a child chain. The parent finds the path and passes it to `config_port_chain`. The child runs as part of the parent and gives it back the parsed port. If finding the path fails, the child never starts. And even if the child fails, the parent carries that failure to the end.
+`.next(fn)` without a tag takes a function that returns a child chain. A child chain needs no tag because its operations already declare theirs. Ordinary fallible functions always need one:
 
-The composed chain can fail with `"ConfigPathFailed"`, `"ReadFailed"`, or `"ParseFailed"`. The caller can handle all three in one match. Tags must be unique across the whole chain, including all children. This lets one tag identify one operation even when two operations share a cause type.
+```cpp
+.next(load_config)               // child chain, no tag
+.next<"ConnectFailed">(connect)  // ordinary function, tag required
+```
 
-## Mixing sync and async
+The parent finds the path and passes it to `config_port_chain`. The child runs as part of the parent and returns the parsed port. If finding the path fails, the child never starts. If the child fails, the parent carries that failure to the end.
 
-A coroutine stage returns `ryx::task<ryx::Result<T, E>>` or `ryx::task<std::expected<T, E>>`. An async stage or child promotes the entire chain. Awaiting the chain or its match task starts the work, including the synchronous prefix. Execution remains sequential.
+The composed chain can fail with `"ConfigPathFailed"`, `"ReadFailed"` or `"ParseFailed"`, and the caller handles all of them in one match.
 
-- `co_await chain` produces the same typed `Result` that a synchronous chain converts to. Await a named chain with `co_await std::move(chain)`.
-- An async `.match()` returns a `ryx::task<R>`. Each handler can return `R` or `ryx::task<R>`. A single task-returning handler makes the match lazy, even when all stages and the selected handler are synchronous.
+```cpp
+auto load_config() {
+    return ryx::run<"ReadFailed">(read)
+        .msg<"Unable to read configuration">()
+        .next<"ParseFailed">(parse)
+        .msg<"Invalid configuration format">()
+        .ctx("Loading configuration");
+}
+
+auto startup() {
+    return ryx::run<"InitFailed">(init)
+        .next(load_config)
+        .next<"ConnectFailed">(connect)
+        .ctx("Starting server");
+}
+```
+
+This assumes `init` returns a successful `void`. Otherwise `load_config` has to accept the value `init` produces.
+
+The effective execution sequence:
+
+```text
+InitFailed
+    ReadFailed
+    ParseFailed
+ConnectFailed
+```
+
+One exhaustive match covers the whole thing:
+
+```cpp
+auto status = startup().match(
+    [](auto& connection) { return 0; },
+
+    ryx::on<"InitFailed">([](auto& e) { return 1; }),
+    ryx::on<"ReadFailed">([](auto& e) { return 2; }),
+    ryx::on<"ParseFailed">([](auto& e) { return 3; }),
+    ryx::on<"ConnectFailed">([](auto& e) { return 4; })
+);
+```
+
+Nested chains stay typed structures internally. Their execution and failure contracts compose into one operation with no intermediate result materialization and no intermediate error handlers.
+
+Ryx sets no nesting limit. Compiler template limits, compile time and available resources apply to extremely deep chains.
+
+Every underlying operation keeps its failure identity, and the final caller receives the complete typed error contract:
+
+```cpp
+auto deploy() {
+    return ryx::run<"InitFailed">(initialize)
+        .next(load_config)
+        .next(authenticate)
+        .next<"DeployFailed">(deploy_async)
+        .msg<"Deployment failed">()
+        .ctx("Deploying service");
+}
+```
+
+### Error propagation
+
+Failures propagate through nested chains.
+
+```cpp
+auto read_config() {
+    return ryx::run<"ReadFailed">(read)
+        .msg<"Unable to read configuration">()
+        .ctx("Reading settings");
+}
+
+auto setup() {
+    return ryx::run<"InitFailed">(init)
+        .next(read_config)
+        .next<"ParseFailed">(parse)
+        .ctx("Initializing application");
+}
+
+auto startup() {
+    return ryx::run<"BootFailed">(boot)
+        .next(setup)
+        .next<"ConnectFailed">(connect)
+        .ctx("Starting server");
+}
+```
+
+With the init operations returning `void`, a failure from `read()` propagates through all three chains and the application can render it as:
+
+```text
+Unable to read configuration [ReadFailed]
+  context: Starting server
+  context: Initializing application
+  context: Reading settings
+  cause: Permission denied
+```
+
+The original tag, message and cause survive. Parent context precedes child context. The outermost chain handles the failure once. Propagation and composition behave the same in sync and async chains.
+
+> [!NOTE]
+> An exception escaping an operation isn't converted into a tagged failure. It propagates through normal C++ exception mechanisms. See [wrapping throwing code](#wrapping-throwing-code).
+
+### Mixing sync and async
+
+A coroutine stage returns `ryx::task<ryx::Result<T, E>>` or `ryx::task<std::expected<T, E>>`.
+
+```cpp
+auto fetch_user() {
+    return ryx::run<"TokenFailed">(read_token)
+        .next<"FetchFailed">(fetch_user_async)
+        .msg<"Unable to fetch user">()
+        .next<"ParseFailed">(parse_user)
+        .ctx("Loading user");
+}
+```
+
+The first and third operations are synchronous and the second is asynchronous. Ryx detects that and makes the whole chain asynchronous:
+
+```cpp
+auto outcome = co_await fetch_user();
+```
+
+Individual stages are never awaited by hand.
+
+- An async stage or async child promotes the entire chain. Awaiting the chain or its match task starts the work, including the synchronous prefix. Execution stays sequential.
+- `co_await chain` produces the same typed `Result` a synchronous chain converts to. A named chain is awaited with `co_await std::move(chain)`.
+- Nested async chains work the same way:
+
+```cpp
+auto startup() {
+    return ryx::run<"InitFailed">(init)
+        .next(fetch_user)
+        .next<"SaveFailed">(save_user_async)
+        .ctx("Starting application");
+}
+```
+
+With init producing `void`, the sequence is:
+
+```text
+init()
+read_token()
+await fetch_user_async()
+parse_user()
+await save_user_async()
+```
+
+When fetching fails, parsing and saving never execute:
+
+```text
+Unable to fetch user [FetchFailed]
+  context: Starting application
+  context: Loading user
+  cause: Connection timed out
+```
+
+Ryx runs the composed async pipeline in one executor coroutine, alongside your own coroutines. It has no internal scheduler, no worker pool and no automatic parallelism.
+
+Sync and async parts in one chain, with an async handler on the match:
 
 ```cpp
 #include <ryx/ryx.hpp>
@@ -1259,11 +988,80 @@ ryx::task<int> port_status(std::expected<int, std::errc> parsed)
 }
 ```
 
-This coroutine completes immediately. A stage waiting for I/O can await an object provided by the application or its I/O library. Tasks are move-only and consumable once. Await a named task with `co_await std::move(pending)`.
+This coroutine completes immediately. A stage waiting on I/O awaits an object provided by the application or its I/O library.
 
-## Wrapping throwing code
+Tasks are move-only and consumable once. A named task is awaited with `co_await std::move(pending)`.
 
-Catch the specific exception at the call site and return `ryx::err(std::current_exception())` from a stage whose error type is `std::exception_ptr`. The exception pointer preserves the original exception and any nested causes.
+### Async match handlers
+
+Match handlers can be async independently of the chain's stages:
+
+```cpp
+auto status = co_await load_config().match(
+    [](auto& config) {
+        return 200;
+    },
+
+    ryx::on<"ReadFailed">(
+        [](auto& e) -> ryx::task<int> {
+            co_await report_error(e);
+            co_return 404;
+        }
+    ),
+
+    ryx::on<"ParseFailed">([](auto& e) {
+        return 400;
+    })
+);
+```
+
+- An async `.match()` returns a `ryx::task<R>`.
+- Each handler returns `R` or `ryx::task<R>`. Sync and async handlers share the same underlying output type.
+- A single task-returning handler turns the whole match into a lazy task, even when every stage and the selected handler are synchronous.
+- Intermediate values and failures stay alive across suspension until their consumers finish.
+
+### Inspect the outcome directly
+
+Matching is optional.
+
+```cpp
+ryx::Result outcome = load_config();
+
+if (outcome) {
+    use(*outcome);
+}
+else {
+    std::visit([](const auto& failure) {
+        report(failure);
+    }, outcome.error());
+}
+```
+
+The error type is a `std::variant` of every possible tagged failure. For the config chain, conceptually:
+
+```cpp
+using ConfigOutcome = ryx::Result<
+    Config,
+    std::variant<
+        ryx::Failure<
+            "ReadFailed",
+            ReadError,
+            "Unable to read configuration"
+        >,
+        ryx::Failure<
+            "ParseFailed",
+            ParseError,
+            "Invalid configuration format"
+        >
+    >
+>;
+```
+
+The compiler builds this type. Direct `.match()` dispatches failures without constructing the combined variant.
+
+### Wrapping throwing code
+
+Catch the specific exception at the call site and return `ryx::err(std::current_exception())` from a stage whose error type is `std::exception_ptr`. The pointer preserves the original exception and its nested causes.
 
 ```cpp
 #include <ryx/ryx.hpp>
@@ -1289,11 +1087,15 @@ auto config_size(const std::filesystem::path& path)
 }
 ```
 
-The `try` and `catch` do the exception handling. The return helpers just spell out the two branches. With a `std::expected<std::uintmax_t, std::exception_ptr>` return type, the same callback can return `std::filesystem::file_size(path)` on success and `std::unexpected(std::current_exception())` in the catch.
+The `try` and `catch` handle the exception and the return helpers spell out the two branches. With a `std::expected<std::uintmax_t, std::exception_ptr>` return type, the same callback returns `std::filesystem::file_size(path)` on success and `std::unexpected(std::current_exception())` in the catch.
 
-For an async call, put its `co_await` inside the `try` block and `co_return` the result. An exception that escapes a stage or match handler propagates out of the synchronous terminal call or is rethrown when its task is awaited. Use explicit failure values in code compiled with exceptions disabled.
+For an async call, put the `co_await` inside the `try` block and `co_return` the result.
 
-An application that wraps a throwing invoice query can render the failure this way. The tagged operation supplies the message, the chain supplies its context, and the captured exception supplies the nested cause messages. A failed query skips publication.
+- An exception escaping a stage or match handler propagates out of the synchronous terminal call, or is rethrown when its task is awaited.
+- Ryx never converts an escaped exception into a tagged failure.
+- Code compiled with exceptions disabled uses explicit failure values.
+
+An application rendering a failed invoice query wrapped this way: the tagged operation supplies the message, the chain supplies its context, and the captured exception supplies the nested cause messages. The failed query skips publication.
 
 ```text
 executed prepare
@@ -1306,14 +1108,120 @@ Could not load invoices [QueryFailed]
   caused by: network timeout
 ```
 
-## Using ryx in a project
+## Compile-time guarantees
 
-Include `<ryx/ryx.hpp>` and compile with a C++23 compiler and standard library. Point the compiler at the checkout's `include/` directory or add the checkout with CMake's `add_subdirectory` and link `ryx::ryx`.
+| Mistake | Result |
+|---|---|
+| Misspelled tag in `.match()` | Compile error |
+| Missing `ryx::on<"Tag">` arm | Compile error |
+| Arm for a tag not in the chain | Compile error |
+| Same tag handled twice | Compile error |
+| Duplicate tag in the chain, nested chains included | Compile error |
+| Two `.msg<>()` on one operation | Compile error |
+| Empty `.msg<"">()` | Compile error |
+| `.msg<>()` on an untagged child chain | Compile error |
+| Match handlers returning different types | Compile error |
+| Plain value returned from a tagged operation | Compile error |
+
+## How it works
+
+A pipeline is a static tree of types. The compiler knows the stage sequence, the return types and whether each stage is sync or async before the program runs, so ryx lays out all memory in advance and compiles the abstraction away. There are no virtual functions and no `std::function`.
+
+Names in this section are internal.
+
+### A chain is a type
+
+```cpp
+auto chain = ryx::run<"A">(first)
+    .next<"B">(second)
+    .next<"C">(third);
+```
+
+This doesn't push lambdas into a `std::vector`. It nests structs inside structs. Nothing has executed, and the compiler builds a type approximately like this:
+
+```cpp
+Chain<
+  Stage<
+    Stage<
+      Stage<Start, Tagged<"A", First>>,
+      Tagged<"B", Second>
+    >,
+    Tagged<"C", Third>
+  >
+>
+```
+
+Each `Stage` stores the previous stage and its own callable. The chain's type also records the final successful value type, every possible failure type, and whether any stage is async.
+
+Execution starts when you call `.match()`, assign a synchronous chain to a `ryx::Result`, or `co_await` an async chain.
+
+Every `Stage`, `Tagged` operation and `Arm` marks its callable and its empty states (`Start`, `Empty`) with `[[no_unique_address]]`. With stateless lambdas or function pointers, a five-stage chain object takes 1 byte on the stack, the size of an empty struct. A chain stores its callables by value, and every `.next()` is a direct, inlineable template call.
+
+### Tags and exhaustive match
+
+`FixedString<N>` uses C++20/23 non-type template parameters, so string literals like `"ParseFailed"` become part of the C++ type system. That makes tags and messages free at runtime.
+
+`Tags<Entries...>` enforces uniqueness through multiple inheritance. A `TagSet` inherits from a `TagKey<Tag>` per entry, and inheriting the same base twice is ill-formed, so a repeated tag fails at compile time across the whole chain, nested children included.
+
+`.match(ok_handler, ryx::on<"tag1">(...), ...)` checks coverage with `Tags::COVERS<Arms...>`. It verifies through pointer convertibility that the arms are an exact one-to-one cover of every failure tag the chain can produce, and that every branch returns the same type.
+
+### Sync chains
+
+When no stage returns a `ryx::task<T>`, `Chain::ASYNC` is `false` at compile time. Converting to a `Result` or calling `.match()` then runs `Stage::sync`:
+
+1. It walks from `I = 0` to `COUNT` with compile-time recursion (`sync<R, I + 1>`).
+2. Each step evaluates `auto outcome = _invoke(op.fn, input)`.
+3. An error outcome immediately calls `route.error(failure)` and unwinds, skipping all remaining stages.
+
+Every call is a static template instantiation. At `-O2`/`-O3` on GCC and Clang, the compiler inlines the whole pipeline into a flat sequence of `if (!res) goto error;` jumps, identical to handwritten C++.
+
+### Async chains
+
+When any stage or match handler returns a `ryx::task<T>`, the chain promotes to `ASYNC = true`. It becomes `co_await`-able and runs inside `AsyncExecutor::run`, where a C++17 fold expression short-circuits on the first failure:
+
+```cpp
+((co_await StepAwaiter<Run, I>{run} && ...))
+```
+
+A nested sub-pipeline (`.next(sub_chain_fn)`) doesn't get its own coroutine. `Execution<Plan, Error>` flattens the whole pipeline tree, children included, into one contiguous struct, with steps as `StepRef`s indexed at compile time through `locate<I>()`.
+
+`Held<T>` manages aligned raw storage (`std::byte`) with placement-new, so immovable awaiters and `std::expected` values live inside the one outer coroutine frame.
+
+The composed pipeline costs one executor coroutine, plus your own coroutines.
+
+### Lazy context breadcrumbs
+
+Libraries that format or copy error context at every layer pay for it on the success path. Ryx pays only when a step fails (`context.hpp`):
+
+- A chain that never calls `.ctx()` stores nothing. `Chain<Pipeline, false>` replaces its `std::vector<std::string> _ctx` with `Empty` (`[[no_unique_address]]`).
+- Entering a nested sub-chain doesn't merge vectors. It creates a stack-allocated `Context{frames, parent_ptr}` node pointing at the outer chain's `Context`. While the pipeline succeeds, these pointers pass down the stack as a singly linked list.
+- When a step returns an error, `_collect_context()` walks the parent pointers and builds the `std::vector<std::string>` inside `Failure<Tag, E, Message>`.
+- If only one scope had context frames, `_collect_context()` moves that vector directly (`return std::move(*only)`) and copies no strings.
 
 ## Performance
 
-Run `just bench` for timing, allocations and object sizes. See the [benchmark commands](benchmarks/README.md) for the workload matrix and footprint probe.
+- Sync chains compile to the same flat branch sequence as handwritten propagation at `-O2`/`-O3` on GCC and Clang.
+- Tags and static messages cost no runtime comparison, hashing, registration or per-instance storage.
+- Stateless stages take no storage.
+- A chain with no context has no context vector.
+- Sync chains allocate no executor frames.
+- An async chain runs in a single executor coroutine.
+- Nested chains compose without intermediate result materialization or intermediate error handlers.
+
+`just bench` reports timing, allocations and object sizes. The [benchmark commands](benchmarks/README.md) cover the workload matrix and footprint probe.
+
+## Lifetimes and ownership
+
+A chain is lazy and stores its callables by value.
+
+- Anything a callable captures by reference has to stay alive until execution finishes.
+- Intermediate results stay alive through the final handler, across async suspension included.
+- A `std::string_view` pointing into an intermediate result should become an owned `std::string` before the chain finishes, so the caller can use it afterwards.
+- `.ctx(text)` copies the text. The original doesn't need to outlive the call.
+- Tasks are move-only and consumable once. Use `co_await std::move(pending)`.
+- A named chain is consumed with `std::move(chain)`.
+- Operations completed before a failure aren't rolled back. Use RAII.
 
 ## License
 
-[Apache-2.0](LICENSE)
+Apache-2.0
