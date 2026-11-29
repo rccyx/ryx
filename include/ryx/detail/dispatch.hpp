@@ -7,8 +7,8 @@
 #include <cstddef>
 #include <functional>
 #include <string_view>
-#include <utility>
 #include <type_traits>
+#include <utility>
 #include <variant>
 
 namespace ryx::detail {
@@ -71,7 +71,8 @@ template <class... Entries> struct Tags
   static constexpr bool COVERS =
       sizeof...(Entries) == sizeof...(Arms) &&
       (std::is_convertible_v<TagSet<std::index_sequence_for<Arms...>, Arms...>*,
-                             TagKey<Entries::TAG>*> && ...);
+                             TagKey<Entries::TAG>*> &&
+       ...);
 
   template <class... Incoming>
   static auto append([[maybe_unused]] Tags<Incoming...> incoming)
@@ -93,9 +94,10 @@ template <FixedString Tag, class Fn> struct Arm
     return Tag.view();
   }
 
-  template <class E> decltype(auto) operator()(Failure<Tag, E>& failure)
+  template <class E, FixedString Message>
+  decltype(auto) operator()(Failure<Tag, E, Message>& failure)
   {
-    static_assert(std::is_invocable_v<Fn&, Failure<Tag, E>&>,
+    static_assert(std::is_invocable_v<Fn&, Failure<Tag, E, Message>&>,
                   "ryx error handler must accept its tagged failure type");
     return std::invoke(fn, failure);
   }

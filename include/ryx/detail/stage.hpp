@@ -56,13 +56,15 @@ struct Start
   static constexpr std::size_t COUNT = 0;
 };
 
-template <FixedString Tag, class Fn, class Input> struct Tagged
+template <FixedString Tag, class Fn, class Input, FixedString Message = "">
+struct Tagged
 {
   using Return = decltype(_invoke(std::declval<Fn&>(), std::declval<Input&>()));
   using Output = StageOutput<Return>;
   using Payload = typename Output::Payload;
   using Value = Slot<Payload>;
-  using Fault = Failure<Tag, typename Output::Error>;
+  using Fault = Failure<Tag, typename Output::Error, Message>;
+  template <FixedString Text> using Described = Tagged<Tag, Fn, Input, Text>;
   using Failures = Tags<Fault>;
   static constexpr bool ASYNC = Output::ASYNC;
   static constexpr bool NESTED = false;
@@ -116,21 +118,31 @@ template <class Previous, class Operation> struct Stage
       return route.success(input);
     }
     else {
-      auto& op = at<I>();
-      using Op = std::remove_reference_t<decltype(op)>;
-      if constexpr (Op::NESTED) {
-        auto child = _invoke(op.fn, input);
-        auto next = [&](auto& value) -> R { return sync<R, I + 1>(value, route); };
-        return child.template execute_sync<R>(Route{next, route.error, route.context});
+      return _sync_step<R, I>(input, route);
+    }
+  }
+
+private:
+  template <class R, std::size_t I, class Current, class Pass, class Error>
+  R _sync_step(Current& input, Route<Pass, Error>& route)
+  {
+    auto& op = at<I>();
+    using Op = std::remove_reference_t<decltype(op)>;
+    if constexpr (Op::NESTED) {
+      auto child = _invoke(op.fn, input);
+      auto next = [&](auto& value) -> R {
+        return sync<R, I + 1>(value, route);
+      };
+      return child.template execute_sync<R>(
+          Route{next, route.error, route.context});
+    }
+    else {
+      auto outcome = _invoke(op.fn, input);
+      if (!outcome) {
+        auto failure = Op::failure(outcome, route.context);
+        return route.error(failure);
       }
-      else {
-        auto outcome = _invoke(op.fn, input);
-        if (!outcome) {
-          auto failure = Op::failure(outcome, route.context);
-          return route.error(failure);
-        }
-        return sync<R, I + 1>(_value<typename Op::Payload>(outcome), route);
-      }
+      return sync<R, I + 1>(_value<typename Op::Payload>(outcome), route);
     }
   }
 };

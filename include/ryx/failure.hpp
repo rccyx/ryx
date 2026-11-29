@@ -25,7 +25,7 @@ template <std::size_t N> struct FixedString
   }
 };
 
-template <FixedString Tag, class E> struct Failure
+template <FixedString Tag, class E, FixedString Message = ""> struct Failure
 {
   static constexpr auto TAG = Tag;
 
@@ -35,6 +35,11 @@ template <FixedString Tag, class E> struct Failure
   [[nodiscard]] static constexpr std::string_view tag() noexcept
   {
     return TAG.view();
+  }
+
+  [[nodiscard]] static constexpr std::string_view msg() noexcept
+  {
+    return Message.view();
   }
 };
 
