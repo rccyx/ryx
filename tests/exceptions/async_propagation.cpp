@@ -1,7 +1,8 @@
 #include "ryx/ryx.hpp"
 
-#include "await.hpp"
 #include "check.hpp"
+#include "manual_event.hpp"
+#include "started_coroutine.hpp"
 
 #include <expected>
 #include <stdexcept>
@@ -14,13 +15,13 @@ namespace {
 
 constexpr std::string_view THROWN_MESSAGE = "reading from a closed stream";
 
-ryx::task<void> _throw_after_signal(Event& event)
+ryx::task<void> _throw_after_signal(ManualEvent& event)
 {
   co_await event;
   throw std::runtime_error(std::string(THROWN_MESSAGE));
 }
 
-Run _observe_exception(ryx::task<void> pending, bool& caught)
+StartedCoroutine _observe_exception(ryx::task<void> pending, bool& caught)
 {
   try {
     co_await std::move(pending);
@@ -31,11 +32,11 @@ Run _observe_exception(ryx::task<void> pending, bool& caught)
   co_return;
 }
 
-void _check_exception_after_signal(Event& event, ryx::task<void> pending)
+void _check_exception_after_signal(ManualEvent& event, ryx::task<void> pending)
 {
   bool caught = false;
   const auto run = _observe_exception(std::move(pending), caught);
-  check(static_cast<bool>(event.waiting));
+  check(event.has_waiter());
   check(!caught);
   event.signal();
   check(run.done());
@@ -44,7 +45,7 @@ void _check_exception_after_signal(Event& event, ryx::task<void> pending)
 
 void _await_rethrows_stage_and_handler_exceptions()
 {
-  Event stage_event;
+  ManualEvent stage_event;
   _check_exception_after_signal(
       stage_event,
       ryx::run<"ReadFailed">([&]() -> ryx::task<std::expected<void, std::errc>> {
@@ -54,7 +55,7 @@ void _await_rethrows_stage_and_handler_exceptions()
                  check(false);
                })));
 
-  Event handler_event;
+  ManualEvent handler_event;
   _check_exception_after_signal(
       handler_event,
       ryx::run<"ReadFailed">([]() -> std::expected<void, std::errc> {
@@ -64,7 +65,7 @@ void _await_rethrows_stage_and_handler_exceptions()
                })));
 }
 
-Run _observe_direct_await_exception(Event& event, bool& caught)
+StartedCoroutine _observe_direct_await_exception(ManualEvent& event, bool& caught)
 {
   try {
     static_cast<void>(co_await ryx::run<"ReadFailed">(
@@ -81,10 +82,10 @@ Run _observe_direct_await_exception(Event& event, bool& caught)
 
 void _direct_await_rethrows_stage_exception()
 {
-  Event event{};
+  ManualEvent event{};
   bool caught = false;
   const auto run = _observe_direct_await_exception(event, caught);
-  check(static_cast<bool>(event.waiting));
+  check(event.has_waiter());
   check(!caught);
   event.signal();
   check(run.done());

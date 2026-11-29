@@ -20,8 +20,7 @@ template <class Exception, class Fn> Exception _check_throws(Fn&& action)
   catch (const Exception& error) {
     return error;
   }
-  check(false);
-  std::unreachable();
+  fail_check();
 }
 
 void _passes_thrown_stage_exceptions_to_the_caller()

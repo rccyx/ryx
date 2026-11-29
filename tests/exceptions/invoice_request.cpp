@@ -1,7 +1,8 @@
 #include "ryx/ryx.hpp"
 
-#include "await.hpp"
 #include "check.hpp"
+#include "manual_event.hpp"
+#include "started_coroutine.hpp"
 
 #include <cstdio>
 #include <exception>
@@ -14,7 +15,7 @@ namespace {
 
 struct Request
 {
-  Event query_ready;
+  ManualEvent query_ready;
   int status = 0;
 };
 
@@ -29,7 +30,7 @@ int _receive_rows(bool connected)
   return 42;
 }
 
-ryx::task<int> _query_invoices(Event& ready, bool connected)
+ryx::task<int> _query_invoices(ManualEvent& ready, bool connected)
 {
   std::puts("executed query");
   co_await ready;
@@ -42,7 +43,7 @@ ryx::task<int> _query_invoices(Event& ready, bool connected)
   }
 }
 
-ryx::task<ryx::Result<int, std::exception_ptr>> _load_invoices(Event& ready,
+ryx::task<ryx::Result<int, std::exception_ptr>> _load_invoices(ManualEvent& ready,
                                                                bool connected)
 {
   try {
@@ -83,7 +84,7 @@ int _report_query_failure(const QueryFailure& failure)
   return 1;
 }
 
-Run _serve(Request& request, bool connected)
+StartedCoroutine _serve(Request& request, bool connected)
 {
   const auto unexpected_failure = [](const auto&) {
     return 2;
@@ -117,7 +118,7 @@ int main(int argc, char** argv)
   const bool connected = argc == 2 && std::string_view(argv[1]) == "--success";
   Request request;
   const auto serve = _serve(request, connected);
-  check(!serve.done() && static_cast<bool>(request.query_ready.waiting));
+  check(!serve.done() && request.query_ready.has_waiter());
   std::puts("resuming query");
   request.query_ready.signal();
   check(serve.done());
