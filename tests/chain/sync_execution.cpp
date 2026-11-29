@@ -46,7 +46,7 @@ std::expected<int, std::errc> _parse(std::string_view text)
 auto _config(std::string_view text)
 {
   return ryx::run<"ReadFailed">([text] { return _read(text); })
-      .and_then<"ParseFailed">(
+      .next<"ParseFailed">(
           [](std::unique_ptr<std::string>& buffer) { return _parse(*buffer); });
 }
 
@@ -82,11 +82,10 @@ void _matches_while_borrowed_storage_is_alive()
 
   const auto length =
       ryx::run<"ReadFailed">([] { return _read("settings"); })
-          .and_then<"ViewFailed">(
-              [](std::unique_ptr<std::string>& buffer)
-                  -> std::expected<std::string_view, std::errc> {
-                return *buffer;
-              })
+          .next<"ViewFailed">([](std::unique_ptr<std::string>& buffer)
+                                  -> std::expected<std::string_view, std::errc> {
+            return *buffer;
+          })
           .match(
               [](std::string_view& view) {
                 check(view == "settings");
@@ -101,7 +100,7 @@ void _promotes_nested_tags_and_context()
 {
   auto plan =
       ryx::run<"ReadFailed">([] { return _read("wrong"); })
-          .and_then([](std::unique_ptr<std::string>& buffer) {
+          .next([](std::unique_ptr<std::string>& buffer) {
             return ryx::run<"ParseFailed">([&buffer] { return _parse(*buffer); })
                 .ctx("parsing");
           })
@@ -124,7 +123,7 @@ void _runs_lazily_and_skips_after_void_failure()
   auto plan = ryx::run<"WriteFailed">([&]() -> std::expected<void, std::errc> {
                 output = "partial";
                 return std::unexpected(std::errc::io_error);
-              }).and_then<"FinishFailed">([&]() -> std::expected<void, std::errc> {
+              }).next<"FinishFailed">([&]() -> std::expected<void, std::errc> {
     output = "complete";
     return {};
   });
@@ -152,7 +151,7 @@ std::expected<Choice, std::errc> _choose(std::string_view text)
 auto _choice_chain(std::string_view text)
 {
   return ryx::run<"ReadFailed">([text] { return _read(text); })
-      .and_then([](const std::unique_ptr<std::string>& input) {
+      .next([](const std::unique_ptr<std::string>& input) {
         return ryx::run<"ChoiceFailed">([&input] { return _choose(*input); });
       });
 }

@@ -41,7 +41,7 @@ template <class T, class Check> void _check_payload(T value, Check verify)
   auto plan =
       ryx::run<"SeedFailed">([&]() -> Result<T, Code> {
         return ok(std::move(value));
-      }).template and_then<"CheckFailed">([&](T& payload) -> Result<bool, Code> {
+      }).template next<"CheckFailed">([&](T& payload) -> Result<bool, Code> {
         return ok(verify(payload));
       });
   static_assert(std::same_as<typename decltype(plan)::Outcome, Outcome>);
@@ -54,10 +54,10 @@ void _void_stage_passes_no_argument_and_failure_stops_chain()
   using Failure = ryx::Failure<"NullFailed", std::unique_ptr<int>>;
   auto plan =
       ryx::run<"VoidFailed">([]() -> Result<void, Code> { return ok(); })
-          .and_then<"NullFailed">([]() -> Result<void, std::unique_ptr<int>> {
+          .next<"NullFailed">([]() -> Result<void, std::unique_ptr<int>> {
             return err(std::make_unique<int>(42));
           })
-          .and_then<"PublishFailed">([]() -> Result<void, Code> { std::abort(); });
+          .next<"PublishFailed">([]() -> Result<void, Code> { std::abort(); });
   using Outcome =
       Result<void, std::variant<ryx::Failure<"VoidFailed", Code>, Failure,
                                 ryx::Failure<"PublishFailed", Code>>>;
@@ -74,7 +74,7 @@ ryx::task<Result<void, Code>> _ready()
 
 Run _async_void()
 {
-  auto pending = ryx::run<"ReadyFailed">(_ready).and_then<"ReadFailed">(
+  auto pending = ryx::run<"ReadyFailed">(_ready).next<"ReadFailed">(
       []() -> std::expected<int, Code> { return 42; });
   using Outcome = Result<int, std::variant<ryx::Failure<"ReadyFailed", Code>,
                                            ryx::Failure<"ReadFailed", Code>>>;
@@ -102,9 +102,9 @@ template <class T, class Verify>
 void _check_expected_payload(const T& payload, Verify verify)
 {
   auto plan = ryx::run<"StartFailed">([] { return std::expected<void, bool>{}; })
-                  .template and_then<"PayloadFailed">(
+                  .template next<"PayloadFailed">(
                       [&payload] { return std::expected<T, bool>(payload); })
-                  .template and_then<"VerifyFailed">([verify](T& value) {
+                  .template next<"VerifyFailed">([verify](T& value) {
                     return std::expected<bool, bool>(std::invoke(verify, value));
                   });
 

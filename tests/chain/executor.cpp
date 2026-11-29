@@ -33,30 +33,32 @@ ryx::task<int> _report(Event& event, Failure& failure)
 Run _wait(ryx::task<int> pending, std::optional<int>& output)
 {
   output = co_await std::move(pending);
+  co_return;
+}
+
+auto _read_query(Event& query)
+{
+  return ryx::run<"ReadFailed">([] { return std::expected<void, int>{}; })
+      .next([&] {
+        return ryx::run<"QueryFailed">([&] { return _query(query); }).ctx("query");
+      })
+      .ctx("inner");
 }
 
 auto _nested_query(Event& query, Event& report)
 {
   return ryx::run<"OpenFailed">([] { return std::expected<void, int>{}; })
-      .and_then([&] {
-        return ryx::run<"ReadFailed">([] { return std::expected<void, int>{}; })
-            .and_then([&] {
-              return ryx::run<"QueryFailed">([&] { return _query(query); })
-                  .ctx("query");
-            })
-            .ctx("inner");
-      })
-      .and_then([] {
+      .next([&] { return _read_query(query); })
+      .next([] {
         std::abort();
-        return ryx::run<"PublishFailed">([] { return std::expected<void, int>{}; });
+        return ryx::run<"PublishFailed">(
+            [] { return std::expected<void, int>{}; });
       })
       .ctx("outer")
-      .match([] { return 0; },
-             ryx::on<"OpenFailed">([](auto&) { return -1; }),
+      .match([] { return 0; }, ryx::on<"OpenFailed">([](auto&) { return -1; }),
              ryx::on<"ReadFailed">([](auto&) { return -2; }),
-             ryx::on<"QueryFailed">([&](Failure& failure) {
-               return _report(report, failure);
-             }),
+             ryx::on<"QueryFailed">(
+                 [&](Failure& failure) { return _report(report, failure); }),
              ryx::on<"PublishFailed">([](auto&) { return -3; }));
 }
 
@@ -95,7 +97,7 @@ void _result_materializes_typed_failure_and_owned_text()
                 return std::unexpected(std::make_unique<int>(42));
               }).ctx(text);
   text = "changed";
-  auto outcome = std::move(plan).result();
+  ryx::Result outcome = std::move(plan);
   static_assert(std::same_as<decltype(outcome), decltype(plan)::Outcome>);
   check(!outcome);
   const auto& failure = check_alternative<Failure>(outcome.error());
@@ -106,8 +108,9 @@ void _result_materializes_typed_failure_and_owned_text()
 Run _result_async(Event& event, std::optional<int>& output)
 {
   auto plan = ryx::run<"QueryFailed">([&] { return _query(event); });
-  auto pending = std::move(plan).result();
-  static_assert(std::same_as<decltype(pending), ryx::task<decltype(plan)::Outcome>>);
+  ryx::task<decltype(plan)::Outcome> pending = std::move(plan);
+  static_assert(
+      std::same_as<decltype(pending), ryx::task<decltype(plan)::Outcome>>);
   check(!event.waiting);
   const auto outcome = co_await std::move(pending);
   check(!outcome);

@@ -57,7 +57,7 @@ auto _decode(const std::string& text)
            }
            return port;
          })
-      .and_then<"RangeFailed">([](int port) -> std::expected<int, std::errc> {
+      .next<"RangeFailed">([](int port) -> std::expected<int, std::errc> {
         if (port < 0 || port > 65535) {
           return std::unexpected(std::errc::result_out_of_range);
         }
@@ -120,8 +120,8 @@ void _routes_each_failure_and_keeps_exact_types()
               {.tag = error.tag(), .cause = error.cause, .ctx = error.ctx});
         };
     ryx::run<"InputMissing">([&] { return _read_port_text(entry.input); })
-        .and_then(_decode)
-        .and_then<"BindFailed">(_check_bind)
+        .next(_decode)
+        .next<"BindFailed">(_check_bind)
         .ctx("config")
         .ctx("port")
         .match(
@@ -149,7 +149,7 @@ auto _open_database(ServiceError error)
 {
   return ryx::run<"DatabaseLookupFailed">(
              [] { return std::expected<void, std::errc>{}; })
-      .and_then([error = std::move(error)]() mutable {
+      .next([error = std::move(error)]() mutable {
         return _connect(std::move(error));
       })
       .ctx("opening the database");
@@ -172,7 +172,7 @@ void _preserves_five_typed_causes_through_nested_steps()
 
   auto plan = ryx::run<"ReadSettingsFailed">(
                   [] { return std::expected<void, std::errc>{}; })
-                  .and_then([error = std::move(error)]() mutable {
+                  .next([error = std::move(error)]() mutable {
                     return _open_database(std::move(error));
                   })
                   .ctx("starting the service");

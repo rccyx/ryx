@@ -68,10 +68,10 @@ void _promotes_async_child_and_keeps_parent_storage_alive()
   auto pending =
       ryx::run<"OpenFailed">(
           [] { return std::expected<std::string, bool>("connection"); })
-          .and_then([&](std::string& owned) {
+          .next([&](std::string& owned) {
             return ryx::run<"FetchFailed">([&] { return _fetch(event, owned); });
           })
-          .and_then<"ParseFailed">([](std::string_view& text) {
+          .next<"ParseFailed">([](std::string_view& text) {
             check(text == "connection");
             return std::expected<std::size_t, bool>(text.size());
           })
@@ -154,12 +154,11 @@ void _promotes_sync_prefix_with_immovable_value()
   auto pending =
       ryx::run<"CreateFailed">(
           [] { return std::expected<std::mutex, bool>(std::in_place); })
-          .and_then<"LockFailed">(
-              [](std::mutex& mutex)
-                  -> ryx::task<std::expected<std::size_t, bool>> {
-                const std::scoped_lock lock(mutex);
-                co_return std::size_t{1};
-              })
+          .next<"LockFailed">([](std::mutex& mutex)
+                                  -> ryx::task<std::expected<std::size_t, bool>> {
+            const std::scoped_lock lock(mutex);
+            co_return std::size_t{1};
+          })
           .match([](std::size_t& size) { return size; },
                  ryx::on<"CreateFailed">([](auto&) { return std::size_t{0}; }),
                  ryx::on<"LockFailed">([](auto&) { return std::size_t{0}; }));
@@ -185,15 +184,15 @@ void _direct_await_keeps_intermediate_storage_alive()
   auto chain =
       ryx::run<"OpenFailed">(
           [] { return std::expected<std::string, bool>("connection"); })
-          .and_then([&](std::string& owned) {
+          .next([&](std::string& owned) {
             return ryx::run<"FetchFailed">([&] { return _fetch(event, owned); });
           })
-          .and_then<"ParseFailed">([](std::string_view& text) {
+          .next<"ParseFailed">([](std::string_view& text) {
             check(text == "connection");
             return std::expected<std::size_t, bool>(text.size());
           });
   check(!event.waiting);
-  const auto run = _await_chain(std::move(chain), output);
+  const auto run = _await_chain(chain, output);
   check(static_cast<bool>(event.waiting));
   check(!output);
   event.signal();
@@ -209,7 +208,7 @@ void _discarded_chain_does_not_execute()
                    started = true;
                    return std::expected<int, bool>(42);
                  })
-                     .and_then<"AsyncFailed">(
+                     .next<"AsyncFailed">(
                          [](int value) -> ryx::task<std::expected<int, bool>> {
                            co_return value;
                          });
@@ -229,27 +228,27 @@ void _cancels_between_async_boundaries()
   auto chain = ryx::run<"OwnerFailed">([&] {
                  return std::expected<Tracked, bool>(std::in_place, alive);
                })
-                   .and_then<"FirstFailed">(
+                   .next<"FirstFailed">(
                        [&](Tracked& owner) -> ryx::task<std::expected<int, bool>> {
                          check(owner.alive == 1);
                          co_await first;
                          check(owner.alive == 1);
                          co_return 2;
                        })
-                   .and_then<"SecondFailed">(
+                   .next<"SecondFailed">(
                        [&](int& value) -> ryx::task<std::expected<int, bool>> {
                          check(value == 2 && alive == 1);
                          co_await second;
                          co_return value + 1;
                        })
-                   .and_then<"SuffixFailed">([&](int value) {
+                   .next<"SuffixFailed">([&](int value) {
                      suffix = true;
                      return std::expected<std::size_t, bool>(
                          static_cast<std::size_t>(value));
                    });
   check(alive == 0 && !first.waiting && !second.waiting);
   {
-    const auto run = _await_chain(std::move(chain), output);
+    const auto run = _await_chain(chain, output);
     check(alive == 1 && static_cast<bool>(first.waiting));
     first.signal();
     check(!first.waiting && static_cast<bool>(second.waiting));
@@ -270,11 +269,11 @@ void _sync_suffix_retains_immovable_value_after_async()
         co_await event;
         co_return 42;
       })
-          .and_then<"OwnerFailed">([&](int value) {
+          .next<"OwnerFailed">([&](int value) {
             check(value == 42);
             return std::expected<Tracked, bool>(std::in_place, alive);
           })
-          .and_then<"BorrowFailed">([](Tracked& value) {
+          .next<"BorrowFailed">([](Tracked& value) {
             return std::expected<const int*, bool>(&value.alive);
           })
           .match(

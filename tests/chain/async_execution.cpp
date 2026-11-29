@@ -59,14 +59,13 @@ Run _skip_publication_after_failed_fetch(Event& event, std::string& output)
       co_await ryx::run<"PrepareFailed">([] {
         return std::expected<std::string, std::errc>("fetch in progress");
       })
-          .and_then<"FetchFailed">(
-              [&](const std::string& status)
-                  -> ryx::task<std::expected<void, std::errc>> {
-                output = status;
-                co_await event;
-                co_return std::unexpected(std::errc::io_error);
-              })
-          .and_then<"PublishFailed">([&] {
+          .next<"FetchFailed">([&](const std::string& status)
+                                   -> ryx::task<std::expected<void, std::errc>> {
+            output = status;
+            co_await event;
+            co_return std::unexpected(std::errc::io_error);
+          })
+          .next<"PublishFailed">([&] {
             output = "published";
             return std::expected<void, std::errc>{};
           });
@@ -96,13 +95,12 @@ auto _port_prefix(std::optional<int> port)
            }
            return *port;
          })
-      .and_then<"ValidatePortFailed">(
-          [](int value) -> std::expected<int, std::errc> {
-            if (value < 1 || value > 65535) {
-              return std::unexpected(std::errc::result_out_of_range);
-            }
-            return value;
-          });
+      .next<"ValidatePortFailed">([](int value) -> std::expected<int, std::errc> {
+        if (value < 1 || value > 65535) {
+          return std::unexpected(std::errc::result_out_of_range);
+        }
+        return value;
+      });
 }
 
 void _converts_prefix_to_its_typed_result()
@@ -110,7 +108,7 @@ void _converts_prefix_to_its_typed_result()
   auto plan = _port_prefix(8080);
   static_assert(std::same_as<decltype(plan)::Outcome, PortOutcome>);
   static_assert(!DirectlyAwaitable<decltype(plan)>);
-  static_assert(!std::convertible_to<decltype(plan), PortOutcome>);
+  static_assert(std::convertible_to<decltype(plan), PortOutcome>);
   static_assert(!std::constructible_from<PortOutcome, decltype(plan)&>);
   PortOutcome result(std::move(plan));
   static_assert(std::same_as<decltype(result), PortOutcome>);
@@ -122,7 +120,7 @@ Run _await_invalid_port(std::optional<int>& published_port)
   const auto acknowledge = []() -> ryx::task<std::expected<void, std::errc>> {
     co_return std::expected<void, std::errc>{};
   };
-  auto pending = _port_prefix(65536).and_then<"PublishPortFailed">([&](int port) {
+  auto pending = _port_prefix(65536).next<"PublishPortFailed">([&](int port) {
     published_port = port;
     return acknowledge();
   });

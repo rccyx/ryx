@@ -37,7 +37,7 @@ auto _normalize(int quantity)
            }
            return quantity;
          })
-      .and_then<"AdjustFailed">(
+      .next<"AdjustFailed">(
           [](int value) -> ryx::Result<int, Code> { return ryx::ok(value + 1); })
       .ctx("normalizing quantity");
 }
@@ -54,7 +54,7 @@ auto _quote(int quantity)
 {
   return ryx::run<"QuoteFailed">(
              [quantity]() -> ryx::Result<int, Code> { return ryx::ok(quantity); })
-      .and_then([](int value) {
+      .next([](int value) {
         return ryx::run<"PriceFailed">([value] { return _price(value); })
             .ctx("pricing items");
       })
@@ -68,14 +68,14 @@ Run _place_order(int quantity, Order& order)
       ryx::run<"OrderFailed">([quantity, &started]() -> ryx::Result<int, Code> {
         ++started;
         return ryx::ok(quantity);
-      }).and_then(_normalize);
+      }).next(_normalize);
   check(started == 0);
 
-  auto quoted = std::move(prefix).and_then(_quote);
+  auto quoted = std::move(prefix).next(_quote);
   check(started == 0);
 
   auto pending = std::move(quoted)
-                     .and_then([&order](int total) {
+                     .next([&order](int total) {
                        return ryx::run<"PublishFailed">(
                            [&order, total]() -> ryx::Result<int, Code> {
                              order.published = total;
