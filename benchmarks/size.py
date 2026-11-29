@@ -42,7 +42,7 @@ def main() -> None:
     cxx = [
         args.compiler, "-std=c++23", "-O3", "-DNDEBUG", "-ffunction-sections",
         "-fdata-sections", "-I", str(args.include), "-I", str(BENCH / "support"),
-        "-I", str(ROOT / "tests/support"),
+        "-I", str(ROOT / "tests/harness"),
     ]
     if args.no_exceptions:
         cxx += ["-fno-exceptions", "-fno-rtti"]

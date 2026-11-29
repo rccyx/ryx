@@ -6,13 +6,19 @@
 #include <source_location>
 #include <variant>
 
+[[noreturn]] inline void
+fail_check(std::source_location where = std::source_location::current())
+{
+  std::fprintf(stderr, "%s:%u: check failed\n", where.file_name(),
+               static_cast<unsigned>(where.line()));
+  std::abort();
+}
+
 inline void check(bool condition,
                   std::source_location where = std::source_location::current())
 {
   if (!condition) {
-    std::fprintf(stderr, "%s:%u: check failed\n", where.file_name(),
-                 static_cast<unsigned>(where.line()));
-    std::abort();
+    fail_check(where);
   }
 }
 
@@ -22,7 +28,9 @@ check_alternative(const std::variant<Options...>& value,
                   std::source_location where = std::source_location::current())
 {
   const auto* alternative = std::get_if<T>(&value);
-  check(alternative != nullptr, where);
+  if (alternative == nullptr) {
+    fail_check(where);
+  }
   return *alternative;
 }
 

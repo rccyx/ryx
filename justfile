@@ -29,8 +29,8 @@ cpp_sources := "find include tests -type f \\( -name '*.cpp' -o -name '*.hpp' \\
 	ctest --preset test
 
 @visual-error: ln
-	cmake --build --preset test --target ryx_exceptions
-	status=0; build/test/tests/exceptions/ryx_exceptions 2>&1 || status=$?; test "$status" -eq 1
+	cmake --build --preset test --target ryx_invoice_request
+	status=0; build/test/tests/exceptions/ryx_invoice_request 2>&1 || status=$?; test "$status" -eq 1
 
 # verify ryx compiles and passes all non-throwing tests with -fno-exceptions -fno-rtti.
 @no-exceptions:
@@ -59,7 +59,7 @@ cpp_sources := "find include tests -type f \\( -name '*.cpp' -o -name '*.hpp' \\
 		sync-probe) sources=(benchmarks/diagnostics/sync_probe.cpp) ;; \
 	esac; \
 	"${CXX:-c++}" -std=c++23 -O3 -DNDEBUG "${flags[@]}" \
-		-I"${RYX_BENCH_INCLUDE:-include}" -Ibenchmarks/support -Itests/support \
+		-I"${RYX_BENCH_INCLUDE:-include}" -Ibenchmarks/support -Itests/harness \
 		"${sources[@]}" benchmarks/support/operations.cpp -o "build/bench/{{mode}}"
 
 @bench iterations="100000": (_bench-build "timing") (_bench-build "allocations")

@@ -1,7 +1,7 @@
 #ifndef RYX_BENCH_DRIVER_HPP
 #define RYX_BENCH_DRIVER_HPP
 
-#include "await.hpp"
+#include "started_coroutine.hpp"
 #include "workflows.hpp"
 
 #include <cstdlib>
@@ -10,7 +10,7 @@
 namespace bench {
 
 template <bool Materialize, class Pending>
-Run _complete(Pending pending, Word& output)
+StartedCoroutine _complete(Pending pending, Word& output)
 {
   if constexpr (Materialize) {
     const auto outcome = co_await std::move(pending);
