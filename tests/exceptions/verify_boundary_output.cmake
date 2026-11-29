@@ -7,7 +7,7 @@ if(SCENARIO STREQUAL "success")
 else()
   set(expected_status 1)
   set(expected_stderr [=[
-QueryFailed: could not load invoices
+Could not load invoices [QueryFailed]
   context: serving invoice request
   context: reading invoice rows
   caused by: database query failed

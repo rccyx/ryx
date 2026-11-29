@@ -76,6 +76,7 @@ Run _observe_direct_await_exception(Event& event, bool& caught)
   catch (const std::runtime_error& error) {
     caught = error.what() == THROWN_MESSAGE;
   }
+  co_return;
 }
 
 void _direct_await_rethrows_stage_exception()
@@ -94,6 +95,8 @@ void _direct_await_rethrows_stage_exception()
 
 int main()
 {
+  // cppcheck misses the coroutine's catch when tracing the throw.
+  // cppcheck-suppress throwInEntryPoint
   _await_rethrows_stage_and_handler_exceptions();
   _direct_await_rethrows_stage_exception();
 }

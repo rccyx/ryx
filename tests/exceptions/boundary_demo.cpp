@@ -18,7 +18,8 @@ struct Request
   int status = 0;
 };
 
-using QueryFailure = ryx::Failure<"QueryFailed", std::exception_ptr>;
+using QueryFailure =
+    ryx::Failure<"QueryFailed", std::exception_ptr, "Could not load invoices">;
 
 int _receive_rows(bool connected)
 {
@@ -66,8 +67,9 @@ void _print_cause(const std::exception& cause)
 int _report_query_failure(const QueryFailure& failure)
 {
   constexpr auto TAG = QueryFailure::tag();
+  constexpr auto MSG = QueryFailure::msg();
   std::fflush(stdout);
-  std::fprintf(stderr, "%.*s: could not load invoices\n",
+  std::fprintf(stderr, "%.*s [%.*s]\n", static_cast<int>(MSG.size()), MSG.data(),
                static_cast<int>(TAG.size()), TAG.data());
   for (const auto& frame : failure.ctx) {
     std::fprintf(stderr, "  context: %s\n", frame.c_str());
@@ -91,13 +93,14 @@ Run _serve(Request& request, bool connected)
         std::puts("executed prepare");
         return ryx::ok();
       })
-          .and_then([&] {
+          .next([&] {
             return ryx::run<"QueryFailed">([&] {
                      return _load_invoices(request.query_ready, connected);
                    })
+                .msg<"Could not load invoices">()
                 .ctx("reading invoice rows");
           })
-          .and_then<"PublishFailed">([](int rows) -> ryx::Result<void, std::errc> {
+          .next<"PublishFailed">([](int rows) -> ryx::Result<void, std::errc> {
             std::printf("executed publish: %d invoices\n", rows);
             return ryx::ok();
           })
