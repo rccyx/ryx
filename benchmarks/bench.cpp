@@ -154,6 +154,14 @@ template <int N, Mode M> void _compare(Options options)
                 .run = bench::manual_unrolled<N>},
                options);
     }
+    else if constexpr (N == 8) {
+      _measure({.implementation = "manual_unrolled",
+                .stages = N,
+                .mode = M,
+                .fail = failures[i],
+                .run = bench::manual_unrolled_workflow<M>},
+               options);
+    }
   }
 }
 
@@ -168,6 +176,18 @@ template <Mode M> void _compare_depths(Options options)
 template <Mode M> void _extras(Options options)
 {
   for (const int fail : {-1, 0, 4, 7}) {
+    _measure({.implementation = "match_msg",
+              .stages = 8,
+              .mode = M,
+              .fail = fail,
+              .run = bench::ryx_workflow<8, M, false, 0, false, true>},
+             options);
+    _measure({.implementation = "result_msg",
+              .stages = 8,
+              .mode = M,
+              .fail = fail,
+              .run = bench::ryx_workflow<8, M, false, 0, true, true>},
+             options);
     _measure({.implementation = "match",
               .stages = 8,
               .mode = M,
@@ -228,9 +248,9 @@ void _print_sizes()
   const auto empty =
       ryx::run<"Empty0">([] {
         return bench::Expected{1};
-      }).and_then<"Empty1">([](Word x) {
+      }).next<"Empty1">([](Word x) {
           return bench::Expected{x};
-        }).and_then<"Empty2">([](Word x) { return bench::Expected{x}; });
+        }).next<"Empty2">([](Word x) { return bench::Expected{x}; });
   std::printf("stateless_3_chain,%zu\n", sizeof(empty));
 }
 

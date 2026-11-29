@@ -32,10 +32,10 @@ template <bool Materialize = false, class Pending> Word _wait(Pending pending)
 }
 
 template <int N, Mode M, bool Nested = false, int Context = 0,
-          bool Materialize = false>
+          bool Materialize = false, bool Messages = false>
 Word ryx_workflow(Word seed, int fail)
 {
-  auto plan = context<Context>(chain<N, M, Nested>(seed, fail));
+  auto plan = context<Context>(chain<N, M, Nested, Messages>(seed, fail));
   if constexpr (Materialize && M == Mode::sync) {
     return inspect(typename decltype(plan)::Outcome(std::move(plan)));
   }
@@ -61,6 +61,11 @@ template <int N, Mode M> Word manual_workflow(Word seed, int fail)
   else {
     return _wait(manual_async<N, M>(seed, fail));
   }
+}
+
+template <Mode M> Word manual_unrolled_workflow(Word seed, int fail)
+{
+  return _wait(manual_unrolled_async<M>(seed, fail));
 }
 
 } // namespace bench

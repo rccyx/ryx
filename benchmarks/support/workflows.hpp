@@ -60,37 +60,51 @@ template <int I, int N, Mode M> auto operation(int fail)
   };
 }
 
-template <int I, int End, int N, Mode M, class Chain>
+template <bool Messages, class Chain> auto describe(Chain chain)
+{
+  if constexpr (Messages) {
+    return std::move(chain).template msg<"Unable to complete operation">();
+  }
+  else {
+    return chain;
+  }
+}
+
+template <int I, int End, int N, Mode M, bool Messages, class Chain>
 auto append(Chain chain, int fail)
 {
   if constexpr (I == End) {
     return chain;
   }
   else {
-    return append<I + 1, End, N, M>(
-        std::move(chain).template and_then<tag<I>()>(operation<I, N, M>(fail)),
+    return append<I + 1, End, N, M, Messages>(
+        describe<Messages>(std::move(chain).template next<tag<I>()>(
+            operation<I, N, M>(fail))),
         fail);
   }
 }
 
-template <int Start, int End, int N, Mode M> auto segment(Word seed, int fail)
+template <int Start, int End, int N, Mode M, bool Messages>
+auto segment(Word seed, int fail)
 {
-  return append<Start + 1, End, N, M>(ryx::run<tag<Start>()>([seed, fail] {
-                                        return operation<Start, N, M>(fail)(seed);
-                                      }),
-                                      fail);
+  return append<Start + 1, End, N, M, Messages>(
+      describe<Messages>(ryx::run<tag<Start>()>([seed, fail] {
+        return operation<Start, N, M>(fail)(seed);
+      })),
+      fail);
 }
 
-template <int N, Mode M, bool Nested = false> auto chain(Word seed, int fail)
+template <int N, Mode M, bool Nested = false, bool Messages = false>
+auto chain(Word seed, int fail)
 {
   if constexpr (Nested) {
     static_assert(N >= 2);
-    return segment<0, N / 2, N, M>(seed, fail).and_then([fail](Word value) {
-      return segment<N / 2, N, N, M>(value, fail);
+    return segment<0, N / 2, N, M, Messages>(seed, fail).next([fail](Word value) {
+      return segment<N / 2, N, N, M, Messages>(value, fail);
     });
   }
   else {
-    return segment<0, N, N, M>(seed, fail);
+    return segment<0, N, N, M, Messages>(seed, fail);
   }
 }
 
@@ -155,6 +169,34 @@ template <int N, Mode M> ryx::task<Word> manual_async(Word seed, int fail)
   }
   co_return seed;
 }
+
+// keep each synchronous operation outside coroutine await lowering.
+#define RYX_DIRECT_STEP(I)                                                       \
+  if constexpr (is_async<8, M>(I)) {                                             \
+    outcome = co_await async_step({.value = seed, .index = I, .fail = fail});    \
+  }                                                                              \
+  else {                                                                         \
+    outcome = step({.value = seed, .index = I, .fail = fail});                   \
+  }                                                                              \
+  if (!outcome) {                                                                \
+    co_return failure_code(outcome.error(), 0);                                  \
+  }                                                                              \
+  seed = *outcome;
+
+template <Mode M> ryx::task<Word> manual_unrolled_async(Word seed, int fail)
+{
+  Expected outcome;
+  RYX_DIRECT_STEP(0)
+  RYX_DIRECT_STEP(1)
+  RYX_DIRECT_STEP(2)
+  RYX_DIRECT_STEP(3)
+  RYX_DIRECT_STEP(4)
+  RYX_DIRECT_STEP(5)
+  RYX_DIRECT_STEP(6)
+  RYX_DIRECT_STEP(7)
+  co_return seed;
+}
+#undef RYX_DIRECT_STEP
 
 template <int Count, class Chain> auto context(Chain chain)
 {
