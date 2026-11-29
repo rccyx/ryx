@@ -13,6 +13,11 @@
 
 namespace ryx {
 
+template <class Pipeline, bool HasContext>
+Result(detail::Chain<Pipeline, HasContext>&&)
+    -> Result<typename detail::Chain<Pipeline, HasContext>::Payload,
+              typename detail::Chain<Pipeline, HasContext>::Outcome::error_type>;
+
 template <FixedString Tag, class Fn> [[nodiscard]] auto run(Fn&& fn)
 {
   using Operation = detail::Tagged<Tag, std::decay_t<Fn>, detail::Slot<void>>;

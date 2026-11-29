@@ -5,6 +5,7 @@
 #include "ryx/detail/context.hpp"
 #include "ryx/detail/dispatch.hpp"
 #include "ryx/detail/execute.hpp"
+#include "ryx/detail/slot.hpp"
 #include "ryx/detail/stage.hpp"
 #include "ryx/failure.hpp"
 #include "ryx/result.hpp"
@@ -34,7 +35,7 @@ auto _match_output(Tags<Faults...>)
     -> MatchOutput<decltype(_invoke(std::declval<Ok&>(), std::declval<Input&>())),
                    std::invoke_result_t<Dispatch&, Faults&>...>;
 
-template <class Pipeline> class Chain
+template <class Pipeline, bool HasContext = false> class Chain
 {
 public:
   using Value = typename Pipeline::Value;
@@ -48,40 +49,67 @@ private:
   template <class> friend struct AsyncExecutor;
   template <class, class> friend struct AsyncStep;
   using Plan = Pipeline;
+  static constexpr bool HAS_CONTEXT = HasContext;
+  using Frames = std::conditional_t<HasContext, std::vector<std::string>, Empty>;
 
   [[no_unique_address]] Pipeline _pipeline;
-  std::vector<std::string> _ctx;
+  [[no_unique_address]] Frames _ctx;
 
 public:
-  explicit Chain(Pipeline pipeline, std::vector<std::string> frames = {})
+  explicit Chain(Pipeline pipeline, Frames frames = {})
       : _pipeline(std::move(pipeline))
       , _ctx(std::move(frames))
   {
   }
 
-  template <FixedString Tag, class Fn> [[nodiscard]] auto and_then(Fn&& fn) &&
+  template <FixedString Tag, class Fn> [[nodiscard]] auto next(Fn&& fn) &&
   {
     return _append<Tagged<Tag, std::decay_t<Fn>, Value>>(std::forward<Fn>(fn));
   }
 
-  template <class Fn> [[nodiscard]] auto and_then(Fn&& fn) &&
+  template <class Fn> [[nodiscard]] auto next(Fn&& fn) &&
   {
     return _append<Nested<std::decay_t<Fn>, Value>>(std::forward<Fn>(fn));
   }
 
-  [[nodiscard]] Chain ctx(std::string_view text) &&
+  template <FixedString Message> [[nodiscard]] auto msg() &&
   {
-    _ctx.emplace_back(text);
-    return std::move(*this);
+    using Op = decltype(_pipeline.operation);
+    if constexpr (Op::NESTED) {
+      static_assert(!Op::NESTED, "ryx msg requires a tagged stage");
+    }
+    else {
+      static_assert(Op::Fault::msg().empty(), "ryx msg already set for stage");
+      static_assert(!Message.view().empty(), "ryx msg must not be empty");
+      using Next = Stage<decltype(_pipeline.previous),
+                         typename Op::template Described<Message>>;
+      return Chain<Next, HasContext>(
+          Next{std::move(_pipeline.previous), {std::move(_pipeline.operation.fn)}},
+          std::move(_ctx));
+    }
   }
 
-  [[nodiscard]] auto result() &&
+  [[nodiscard]] auto ctx(std::string_view text) &&
+  {
+    if constexpr (HasContext) {
+      _ctx.emplace_back(text);
+      return std::move(*this);
+    }
+    else {
+      std::vector<std::string> frames;
+      frames.emplace_back(text);
+      return Chain<Pipeline, true>(std::move(_pipeline), std::move(frames));
+    }
+  }
+
+  [[nodiscard]] operator Outcome() &&
+    requires(!ASYNC)
   {
     return _into_outcome();
   }
 
-  [[nodiscard]] explicit operator Outcome() &&
-    requires(!ASYNC)
+  [[nodiscard]] operator task<Outcome>() &&
+    requires ASYNC
   {
     return _into_outcome();
   }
@@ -111,9 +139,14 @@ public:
   template <class R, class Pass, class Error>
   R execute_sync(Route<Pass, Error> route)
   {
-    const Context context{_ctx, route.context};
-    route.context = &context;
-    return _pipeline.template sync<R>(UNIT, route);
+    if constexpr (HasContext) {
+      const Context context{_ctx, route.context};
+      route.context = &context;
+      return _pipeline.template sync<R>(UNIT, route);
+    }
+    else {
+      return _pipeline.template sync<R>(UNIT, route);
+    }
   }
 
 private:
@@ -137,16 +170,16 @@ private:
   template <class Operation, class Fn> auto _append(Fn&& fn)
   {
     using Next = Stage<Pipeline, Operation>;
-    return Chain<Next>(
-        Next{std::move(_pipeline), Operation{std::forward<Fn>(fn)}}, std::move(_ctx));
+    return Chain<Next, HasContext>(
+        Next{std::move(_pipeline), Operation{std::forward<Fn>(fn)}},
+        std::move(_ctx));
   }
 
   template <class R, bool AsyncHandlers = false, class Success, class Error>
   auto _finish(Terminal<Success, Error> terminal)
   {
     if constexpr (ASYNC || AsyncHandlers) {
-      using Indices =
-          std::make_index_sequence<Execution<Pipeline, Error>::COUNT>;
+      using Indices = std::make_index_sequence<Execution<Pipeline, Error>::COUNT>;
       return AsyncExecutor<Indices>::template run<R, AsyncHandlers>(
           std::move(*this), std::move(terminal));
     }

@@ -37,8 +37,8 @@ template <class R, class Error, bool AsyncHandlers> struct AsyncTerminal
   Error& error;
   bool proceed = true;
   [[no_unique_address]] TaskReturn<R> output;
-  [[no_unique_address]] std::conditional_t<AsyncHandlers, std::optional<task<R>>, Empty>
-      pending;
+  [[no_unique_address]] std::conditional_t<AsyncHandlers, std::optional<task<R>>,
+                                           Empty> pending;
 
   template <class Fault> void fail(Fault& failure)
   {
@@ -58,10 +58,10 @@ template <class R, class Error, bool AsyncHandlers> struct AsyncTerminal
 template <class Plan, class Error> struct Execution;
 template <class Op, class Error> struct AsyncStep;
 
-template <FixedString Tag, class Fn, class Input, class Error>
-struct AsyncStep<Tagged<Tag, Fn, Input>, Error>
+template <auto Tag, class Fn, class Input, auto Message, class Error>
+struct AsyncStep<Tagged<Tag, Fn, Input, Message>, Error>
 {
-  using Op = Tagged<Tag, Fn, Input>;
+  using Op = Tagged<Tag, Fn, Input, Message>;
   using Return = typename Op::Return;
   using Fault = typename Op::Fault;
   static constexpr std::size_t COUNT = 1;
@@ -116,9 +116,10 @@ struct AsyncStep<Nested<Fn, Input>, Error>
   static constexpr bool ASYNC = false;
 
   Held<Child> child;
-  // child state must be destroyed before its owning chain.
+  [[no_unique_address]] std::conditional_t<Child::HAS_CONTEXT, Held<Context>,
+                                           Empty> context;
+  // execution can borrow both the child chain and its context.
   Execution<Plan, Error> execution;
-  std::optional<Context> context;
 
   typename Child::Value& value()
   {
@@ -131,14 +132,21 @@ struct AsyncStep<Nested<Fn, Input>, Error>
       return StepRef{*this, input};
     }
     else {
-      return execution.template locate<I - 1>(Scope{child.get()._pipeline, &*context});
+      if constexpr (Child::HAS_CONTEXT) {
+        input.context = &context.get();
+      }
+      return execution.template locate<I - 1>(
+          Scope{child.get()._pipeline, input.context});
     }
   }
 
-  template <class Sink> bool run(StepInput<Op, Input> input, Sink&)
+  template <class Sink>
+  bool run(StepInput<Op, Input> input, [[maybe_unused]] Sink& sink)
   {
     child.construct([&] { return _invoke(input.operation.fn, input.input); });
-    context.emplace(Context{child.get()._ctx, input.context});
+    if constexpr (Child::HAS_CONTEXT) {
+      context.construct([&] { return Context{child.get()._ctx, input.context}; });
+    }
     return true;
   }
 };
@@ -153,7 +161,8 @@ template <class Error> struct Execution<Start, Error>
   }
 };
 
-template <class Prev, class Op, class Error> struct Execution<Stage<Prev, Op>, Error>
+template <class Prev, class Op, class Error>
+struct Execution<Stage<Prev, Op>, Error>
 {
   static constexpr std::size_t COUNT =
       Execution<Prev, Error>::COUNT + AsyncStep<Op, Error>::COUNT;
@@ -169,7 +178,8 @@ template <class Prev, class Op, class Error> struct Execution<Stage<Prev, Op>, E
   template <std::size_t I> auto locate(Scope<Stage<Prev, Op>> scope)
   {
     if constexpr (I < Execution<Prev, Error>::COUNT) {
-      return previous.template locate<I>(Scope{scope.plan.previous, scope.context});
+      return previous.template locate<I>(
+          Scope{scope.plan.previous, scope.context});
     }
     else {
       return current.template locate<I - Execution<Prev, Error>::COUNT>(
