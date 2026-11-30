@@ -51,27 +51,32 @@ cpp_sources := "find include tests -type f \\( -name '*.cpp' -o -name '*.hpp' \\
 @clean:
 	cmake -E rm -rf build compile_commands.json
 
-@_bench-build mode:
+bench_flags := "-std=c++23 -O3 -DNDEBUG -fno-exceptions -fno-rtti -Iinclude -Itests/harness -Ibenchmarks"
+payment_sources := "benchmarks/payments/order.cpp benchmarks/payments/workflow.cpp"
+trading_sources := "benchmarks/trading/market.cpp benchmarks/trading/workflow.cpp"
+
+@bench iterations="500000": (bench-trading iterations) (bench-payments iterations)
+
+@bench-info:
 	mkdir -p build/bench
-	flags=(); sources=(benchmarks/bench.cpp); \
-	case "{{mode}}" in \
-		allocations) flags+=(-DRYX_COUNT_ALLOCATIONS); sources+=(benchmarks/support/allocations.cpp) ;; \
-		sync-probe) sources=(benchmarks/diagnostics/sync_probe.cpp) ;; \
-	esac; \
-	"${CXX:-c++}" -std=c++23 -O3 -DNDEBUG "${flags[@]}" \
-		-I"${RYX_BENCH_INCLUDE:-include}" -Ibenchmarks/support -Itests/harness \
-		"${sources[@]}" benchmarks/support/operations.cpp -o "build/bench/{{mode}}"
+	awk -F ': ' '/^model name|^Hardware/ { print "CPU: " $2; exit }' /proc/cpuinfo
+	"${CXX:-c++}" --version | sed -n '1p'
+	printf '%s\n' 'C++23, -O3, -DNDEBUG, -fno-exceptions, -fno-rtti'
 
-@bench iterations="100000": (_bench-build "timing") (_bench-build "allocations")
-	build/bench/timing {{iterations}}
-	build/bench/allocations
-	build/bench/timing --sizes
+@bench-trading iterations="500000": bench-info
+	"${CXX:-c++}" {{bench_flags}} benchmarks/trading/main.cpp {{trading_sources}} -o build/bench/trading
+	"${CXX:-c++}" {{bench_flags}} -DRYX_BENCH_ALLOCATIONS benchmarks/trading/main.cpp {{trading_sources}} benchmarks/allocations.cpp -o build/bench/trading-allocations
+	build/bench/trading {{iterations}}
+	build/bench/trading-allocations {{iterations}}
 
-@bench-check: (_bench-build "allocations")
-	build/bench/allocations --check >/dev/null
+@bench-payments iterations="500000": (bench-payments-fast iterations) bench-delays
 
-@bench-size *args:
-	python3 benchmarks/size.py {{args}}
+@bench-payments-fast iterations="500000": bench-info
+	"${CXX:-c++}" {{bench_flags}} benchmarks/payments/main.cpp {{payment_sources}} -o build/bench/payments
+	"${CXX:-c++}" {{bench_flags}} -DRYX_BENCH_ALLOCATIONS benchmarks/payments/main.cpp {{payment_sources}} benchmarks/allocations.cpp -o build/bench/payments-allocations
+	build/bench/payments {{iterations}}
+	build/bench/payments-allocations
 
-@bench-sync iterations="1000000": (_bench-build "sync-probe")
-	build/bench/sync-probe {{iterations}}
+@bench-delays: bench-info
+	"${CXX:-c++}" {{bench_flags}} benchmarks/payments/delayed.cpp {{payment_sources}} -o build/bench/delayed
+	build/bench/delayed
