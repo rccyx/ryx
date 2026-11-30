@@ -1,0 +1,14 @@
+#ifndef RYX_BENCH_TRADING_WORKFLOW_HPP
+#define RYX_BENCH_TRADING_WORKFLOW_HPP
+
+#include "market.hpp"
+
+namespace bench::trading {
+
+Outcome manual(Request request);
+Outcome match(Request request);
+Outcome materialized(Request request);
+
+} // namespace bench::trading
+
+#endif // RYX_BENCH_TRADING_WORKFLOW_HPP
