@@ -10,30 +10,30 @@ namespace ryx {
 
 namespace detail {
 
-template <class T> struct Ok
+template <class T> struct OkValue
 {
-  T value;
+  T payload;
 
   template <class U>
-  constexpr Ok([[maybe_unused]] std::in_place_t place, U&& input)
-      : value(std::forward<U>(input))
+  constexpr OkValue([[maybe_unused]] std::in_place_t place, U&& input)
+      : payload(std::forward<U>(input))
   {
   }
 };
 
-template <> struct Ok<void>
+template <> struct OkValue<void>
 {
 };
 
 } // namespace detail
 
 template <class T>
-[[nodiscard]] constexpr auto ok(T&& value) -> detail::Ok<std::decay_t<T>>
+[[nodiscard]] constexpr auto ok(T&& value) -> detail::OkValue<std::decay_t<T>>
 {
   return {std::in_place, std::forward<T>(value)};
 }
 
-[[nodiscard]] constexpr auto ok() -> detail::Ok<void>
+[[nodiscard]] constexpr auto ok() -> detail::OkValue<void>
 {
   return {};
 }
@@ -46,8 +46,8 @@ template <class E> [[nodiscard]] constexpr auto err(E&& cause)
 template <class T, class E> class [[nodiscard]] Result
 {
   // keep permissive payloads such as std::any out of expected's conversion checks
-  using Stored = std::conditional_t<std::is_void_v<T>, void, detail::Ok<T>>;
-  std::expected<Stored, E> _outcome;
+  using Stored = std::conditional_t<std::is_void_v<T>, void, detail::OkValue<T>>;
+  std::expected<Stored, E> _expected;
 
 public:
   using value_type = T;
@@ -56,27 +56,27 @@ public:
   template <class U>
     requires std::constructible_from<T, U&&>
   constexpr explicit Result([[maybe_unused]] std::in_place_t place, U&& value)
-      : _outcome(std::in_place, std::in_place, std::forward<U>(value))
+      : _expected(std::in_place, std::in_place, std::forward<U>(value))
   {
   }
 
   template <class G>
     requires std::constructible_from<E, G&&>
   constexpr explicit Result([[maybe_unused]] std::unexpect_t failure, G&& cause)
-      : _outcome(std::unexpect, std::forward<G>(cause))
+      : _expected(std::unexpect, std::forward<G>(cause))
   {
   }
 
   template <class U>
     requires std::constructible_from<T, U&&>
-  constexpr Result(detail::Ok<U> success)
-      : Result(std::in_place, std::move(success.value))
+  constexpr Result(detail::OkValue<U> wrapped)
+      : Result(std::in_place, std::move(wrapped.payload))
   {
   }
 
-  constexpr Result([[maybe_unused]] detail::Ok<void> success)
+  constexpr Result([[maybe_unused]] detail::OkValue<void> wrapped)
     requires std::is_void_v<T>
-      : _outcome(std::in_place)
+      : _expected(std::in_place)
   {
   }
 
@@ -89,32 +89,31 @@ public:
 
   [[nodiscard]] constexpr explicit operator bool() const noexcept
   {
-    return _outcome.has_value();
+    return _expected.has_value();
   }
 
   template <class Self>
   [[nodiscard]] constexpr decltype(auto) operator*(this Self&& self) noexcept
     requires(!std::is_void_v<T>)
   {
-    return ((*std::forward<Self>(self)._outcome).value);
+    return ((*std::forward<Self>(self)._expected).payload);
   }
 
   template <class Self>
   [[nodiscard]] constexpr decltype(auto) value(this Self&& self)
   {
-    auto&& outcome = std::forward<Self>(self)._outcome;
     if constexpr (std::is_void_v<T>) {
-      return std::forward<decltype(outcome)>(outcome).value();
+      return std::forward<Self>(self)._expected.value();
     }
     else {
-      return (std::forward<decltype(outcome)>(outcome).value().value);
+      return (std::forward<Self>(self)._expected.value().payload);
     }
   }
 
   template <class Self>
   [[nodiscard]] constexpr decltype(auto) error(this Self&& self) noexcept
   {
-    return std::forward<Self>(self)._outcome.error();
+    return std::forward<Self>(self)._expected.error();
   }
 };
 
