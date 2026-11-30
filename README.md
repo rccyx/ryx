@@ -1206,7 +1206,7 @@ Could not load invoices [QueryFailed]
 
 A pipeline is a static tree of types. The compiler knows the stage sequence, the return types and whether each stage is sync or async before the program runs, so ryx lays out all memory in advance and compiles the abstraction away. There are no virtual functions and no `std::function`.
 
-Names in this section are internal.
+Chain composition lives in `include/ryx/chain`. The sync and async executors live in `chain/execute`.
 
 ### A chain is a type
 
@@ -1240,29 +1240,29 @@ Every `Stage`, `Tagged` operation and `Arm` marks its callable and its empty sta
 
 `FixedString<N>` uses C++20/23 non-type template parameters, so string literals like `"ParseFailed"` become part of the C++ type system. That makes tags and messages free at runtime.
 
-`Tags<Entries...>` enforces uniqueness through multiple inheritance. A `TagSet` inherits from a `TagKey<Tag>` per entry, and inheriting the same base twice is ill-formed, so a repeated tag fails at compile time across the whole chain, nested children included.
+`Tags::append` checks each incoming tag against the tags already in the chain, including tags from nested children. The check uses a `TagSet` with one indexed base per entry.
 
-`.match(ok_handler, ryx::on<"tag1">(...), ...)` checks coverage with `Tags::COVERS<Arms...>`. It verifies through pointer convertibility that the arms are an exact one-to-one cover of every failure tag the chain can produce, and that every branch returns the same type.
+`.match(on_value, ryx::on<"tag1">(...), ...)` checks coverage with `Tags::COVERS<Arms...>`. The pointer conversion to a given `TagKey` succeeds only when that tag appears once. `MatchReturn` checks that all arms return the same value type after unwrapping any `task<T>`.
 
 ### Sync chains
 
-When no stage returns a `ryx::task<T>`, `Chain::ASYNC` is `false` at compile time. Converting to a `Result` or calling `.match()` then runs `Stage::sync`:
+A chain with only synchronous stages converts to a `Result` through `SyncExecutor::run`. A `.match()` with only synchronous arms uses the same executor on that chain.
 
-1. It walks from `I = 0` to `COUNT` with compile-time recursion (`sync<R, I + 1>`).
-2. Each step evaluates `auto outcome = _invoke(op.fn, input)`.
-3. An error outcome immediately calls `route.error(failure)` and unwinds, skipping all remaining stages.
+1. It walks from `I = 0` to `COUNT` with compile-time recursion.
+2. Each step invokes its callable with the previous value, or with no arguments after `void`.
+3. An error outcome immediately calls `route.on_failure(failure)` and unwinds, skipping all remaining stages.
 
 Every call is a static template instantiation. At `-O2`/`-O3` on GCC and Clang, the compiler inlines the whole pipeline into a flat sequence of `if (!res) goto error;` jumps, identical to handwritten C++.
 
 ### Async chains
 
-When any stage or match handler returns a `ryx::task<T>`, the chain promotes to `ASYNC = true`. It becomes `co_await`-able and runs inside `AsyncExecutor::run`, where a C++17 fold expression short-circuits on the first failure:
+An async stage makes the chain itself awaitable. An async match arm makes `.match()` return a task. Both run through `AsyncExecutor::run`, where the fold expression short-circuits on the first failure.
 
 ```cpp
-((co_await StepAwaiter<Run, I>{run} && ...))
+(co_await StageAwaiter<Run, I>{run} && ...)
 ```
 
-A nested sub-pipeline (`.next(sub_chain_fn)`) doesn't get its own coroutine. `Execution<Plan, Error>` flattens the whole pipeline tree, children included, into one contiguous struct, with steps as `StepRef`s indexed at compile time through `locate<I>()`.
+A nested sub-pipeline (`.next(sub_chain_fn)`) doesn't get its own coroutine. `ChainFrame` stores the stages and their nested children in the executor's coroutine frame. `locate<I>()` uses a compile-time index to find a stage and bind it to its input.
 
 `Held<T>` manages aligned raw storage (`std::byte`) with placement-new, so immovable awaiters and `std::expected` values live inside the one outer coroutine frame.
 
@@ -1272,8 +1272,8 @@ The composed pipeline costs one executor coroutine, plus your own coroutines.
 
 Libraries that format or copy error context at every layer pay for it on the success path. Ryx pays only when a step fails (`context.hpp`):
 
-- A chain that never calls `.ctx()` stores nothing. `Chain<Pipeline, false>` replaces its `std::vector<std::string> _ctx` with `Empty` (`[[no_unique_address]]`).
-- Entering a nested sub-chain doesn't merge vectors. It creates a stack-allocated `Context{frames, parent_ptr}` node pointing at the outer chain's `Context`. While the pipeline succeeds, these pointers pass down the stack as a singly linked list.
+- A chain that never calls `.ctx()` reserves no space for context frames. `Chain<Tail, false>` replaces its `std::vector<std::string> _frames` with `Empty` (`[[no_unique_address]]`).
+- Entering a nested sub-chain doesn't merge vectors. It links the child's context to the parent's. The context node lives alongside the child for the duration of its execution.
 - When a step returns an error, `_collect_context()` walks the parent pointers and builds the `std::vector<std::string>` inside `Failure<Tag, E, Message>`.
 - If only one scope had context frames, `_collect_context()` moves that vector directly (`return std::move(*only)`) and copies no strings.
 
