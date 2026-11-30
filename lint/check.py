@@ -12,14 +12,32 @@ DEPENDENCIES = {
     "failure.hpp": set(),
     "result.hpp": set(),
     "task.hpp": set(),
-    "detail/context.hpp": set(),
-    "detail/slot.hpp": set(),
-    "detail/async.hpp": {"detail/context.hpp", "detail/dispatch.hpp", "detail/slot.hpp", "detail/stage.hpp", "task.hpp"},
-    "detail/execute.hpp": {"detail/async.hpp", "detail/context.hpp", "detail/dispatch.hpp", "detail/stage.hpp", "detail/slot.hpp", "task.hpp"},
-    "detail/dispatch.hpp": {"failure.hpp", "result.hpp"},
-    "detail/stage.hpp": {"detail/context.hpp", "detail/dispatch.hpp", "failure.hpp", "result.hpp", "task.hpp"},
-    "detail/chain.hpp": {"detail/async.hpp", "detail/context.hpp", "detail/dispatch.hpp", "detail/execute.hpp", "detail/slot.hpp", "detail/stage.hpp", "failure.hpp", "result.hpp", "task.hpp"},
-    "ryx.hpp": {"detail/chain.hpp", "detail/dispatch.hpp", "detail/stage.hpp", "failure.hpp", "result.hpp", "task.hpp"},
+    "chain/context.hpp": set(),
+    "chain/callback.hpp": {"task.hpp"},
+    "chain/tags.hpp": {"failure.hpp", "result.hpp"},
+    "chain/match.hpp": {"chain/callback.hpp", "chain/tags.hpp", "failure.hpp"},
+    "chain/stage.hpp": {
+        "chain/callback.hpp", "chain/context.hpp", "chain/tags.hpp",
+        "failure.hpp", "result.hpp", "task.hpp",
+    },
+    "chain/execute/held.hpp": set(),
+    "chain/execute/frames.hpp": {
+        "chain/callback.hpp", "chain/context.hpp", "chain/execute/held.hpp", "chain/stage.hpp",
+    },
+    "chain/execute/sync.hpp": {"chain/callback.hpp", "chain/context.hpp"},
+    "chain/execute/async.hpp": {
+        "chain/callback.hpp", "chain/context.hpp", "chain/execute/frames.hpp",
+        "chain/execute/held.hpp", "chain/match.hpp", "task.hpp",
+    },
+    "chain/chain.hpp": {
+        "chain/callback.hpp", "chain/execute/async.hpp", "chain/execute/frames.hpp",
+        "chain/execute/held.hpp", "chain/execute/sync.hpp", "chain/match.hpp",
+        "chain/stage.hpp", "failure.hpp", "result.hpp", "task.hpp",
+    },
+    "ryx.hpp": {
+        "chain/callback.hpp", "chain/chain.hpp", "chain/match.hpp", "chain/stage.hpp",
+        "failure.hpp", "result.hpp", "task.hpp",
+    },
 }
 
 

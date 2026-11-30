@@ -1,5 +1,5 @@
-#ifndef RYX_DETAIL_CONTEXT_HPP
-#define RYX_DETAIL_CONTEXT_HPP
+#ifndef RYX_CHAIN_CONTEXT_HPP
+#define RYX_CHAIN_CONTEXT_HPP
 
 #include <cstddef>
 #include <string>
@@ -51,4 +51,4 @@ inline std::vector<std::string> _collect_context(const Context* context)
 
 } // namespace ryx::detail
 
-#endif // RYX_DETAIL_CONTEXT_HPP
+#endif // RYX_CHAIN_CONTEXT_HPP

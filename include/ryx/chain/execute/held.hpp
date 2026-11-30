@@ -1,5 +1,5 @@
-#ifndef RYX_DETAIL_SLOT_HPP
-#define RYX_DETAIL_SLOT_HPP
+#ifndef RYX_CHAIN_EXECUTE_HELD_HPP
+#define RYX_CHAIN_EXECUTE_HELD_HPP
 
 #include <cstddef>
 #include <memory>
@@ -64,4 +64,4 @@ template <class T> Held<T>::Held() noexcept = default;
 
 } // namespace ryx::detail
 
-#endif // RYX_DETAIL_SLOT_HPP
+#endif // RYX_CHAIN_EXECUTE_HELD_HPP

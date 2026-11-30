@@ -11,29 +11,30 @@ namespace ryx {
 
 namespace detail {
 
-template <class T> struct TaskReturn
+template <class T> class TaskOutput
 {
-  std::optional<T> value;
+  std::optional<T> _value;
 
+public:
   template <class U> void return_value(U&& output)
   {
-    value.emplace(std::forward<U>(output));
+    _value.emplace(std::forward<U>(output));
   }
 
   T take()
   {
-    assert(value.has_value());
-    return std::move(*value);
+    assert(_value.has_value());
+    return std::move(*_value);
   }
 };
 
-template <> struct TaskReturn<void>
+template <> struct TaskOutput<void>
 {
   void return_void() noexcept {}
   void take() const noexcept {}
 };
 
-struct TaskFinal
+struct ResumeContinuation
 {
   [[nodiscard]] bool await_ready() const noexcept
   {
@@ -58,7 +59,7 @@ public:
   struct promise_type;
   using Handle = std::coroutine_handle<promise_type>;
 
-  struct promise_type : detail::TaskReturn<T>
+  struct promise_type : detail::TaskOutput<T>
   {
     std::coroutine_handle<> continuation = std::noop_coroutine();
     // keep the promise layout identical across translation units
@@ -68,11 +69,13 @@ public:
     {
       return task(Handle::from_promise(*this));
     }
+
     [[nodiscard]] std::suspend_always initial_suspend() const noexcept
     {
       return {};
     }
-    [[nodiscard]] detail::TaskFinal final_suspend() const noexcept
+
+    [[nodiscard]] detail::ResumeContinuation final_suspend() const noexcept
     {
       return {};
     }
@@ -138,9 +141,7 @@ public:
   task& operator=(task&& other) noexcept
   {
     if (this != &other) {
-      if (_frame) {
-        _frame.destroy();
-      }
+      _destroy_frame();
       _frame = std::exchange(other._frame, {});
     }
     return *this;
@@ -148,9 +149,7 @@ public:
 
   ~task()
   {
-    if (_frame) {
-      _frame.destroy();
-    }
+    _destroy_frame();
   }
 
   auto operator co_await() && noexcept
@@ -159,6 +158,14 @@ public:
       std::terminate();
     }
     return Awaiter(std::exchange(_frame, {}));
+  }
+
+private:
+  void _destroy_frame() noexcept
+  {
+    if (static_cast<bool>(_frame)) {
+      _frame.destroy();
+    }
   }
 };
 
