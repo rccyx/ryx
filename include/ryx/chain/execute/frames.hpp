@@ -3,25 +3,25 @@
 
 #include "ryx/chain/callback.hpp"
 #include "ryx/chain/context.hpp"
-#include "ryx/chain/execute/held.hpp"
 #include "ryx/chain/stage.hpp"
+#include "ryx/held.hpp"
 
 #include <cstddef>
 #include <type_traits>
 
 namespace ryx::detail {
 
-template <class Tail> struct ChainScope
+template <class Tail, class ContextRef> struct ChainScope
 {
   Tail& tail;
-  const Context* context;
+  [[no_unique_address]] ContextRef context;
 };
 
-template <class Operation, class Input> struct StageCall
+template <class Operation, class Input, class ContextRef> struct StageCall
 {
   Operation& operation;
   Input& input;
-  const Context* context;
+  [[no_unique_address]] ContextRef context;
 
   [[nodiscard]] decltype(auto) invoke() const
   {
@@ -29,10 +29,16 @@ template <class Operation, class Input> struct StageCall
   }
 };
 
-template <class Frame, class Operation, class Input> struct LocatedStage
+template <class Frame, class Call> struct LocatedStage
 {
   Frame& frame;
-  StageCall<Operation, Input> call;
+  Call call;
+};
+
+template <class Failure, class ContextRef> struct FaultRoute
+{
+  [[no_unique_address]] ContextRef context;
+  Failure& failure;
 };
 
 template <class Tail, class OnFailure> struct ChainFrame;
@@ -44,47 +50,74 @@ struct StageFrame<Tagged<Tag, Fn, Input, Message>, OnFailure>
   using Operation = Tagged<Tag, Fn, Input, Message>;
   using Return = typename Operation::Return;
   using Fault = typename Operation::Fault;
+  using Returned = typename CompletionOf<Return>::Value;
   static constexpr std::size_t COUNT = 1;
   static constexpr bool ASYNC = Operation::ASYNC;
   static constexpr bool AWAITS_FAILURE =
       CompletionOf<std::invoke_result_t<OnFailure&, Fault&>>::ASYNC;
 
-  Held<typename CompletionOf<Return>::Value> returned;
-  [[no_unique_address]] std::conditional_t<AWAITS_FAILURE, Held<Fault>, Empty>
+  static constexpr bool RETAIN =
+      !std::is_void_v<typename Operation::Payload> || AWAITS_FAILURE;
+
+  struct NoValue
+  {
+  };
+
+  struct NoFault
+  {
+  };
+
+  [[no_unique_address]] std::conditional_t<RETAIN, Held<Returned>, NoValue>
+      returned;
+  [[no_unique_address]] std::conditional_t<AWAITS_FAILURE, Held<Fault>, NoFault>
       fault;
 
   typename Operation::Value& value()
   {
-    return _payload<typename Operation::Payload>(returned.get());
+    if constexpr (std::is_void_v<typename Operation::Payload>) {
+      return UNIT;
+    }
+    else {
+      return _payload<typename Operation::Payload>(returned.get());
+    }
   }
 
-  template <std::size_t I> auto locate(const StageCall<Operation, Input>& call)
+  template <std::size_t I, class ContextRef>
+  auto locate(const StageCall<Operation, Input, ContextRef>& call)
   {
     static_assert(I == 0);
     return LocatedStage{.frame = *this, .call = call};
   }
 
-  template <class Failure> bool finish(const Context* context, Failure& failure)
+  template <class Failure, class ContextRef>
+  bool finish(Returned& outcome, FaultRoute<Failure, ContextRef> route)
   {
-    if (returned.get()) {
+    if (outcome) {
       return true;
     }
     if constexpr (AWAITS_FAILURE) {
-      fault.construct([&] { return Operation::failure(returned.get(), context); });
-      failure.capture(fault.get());
+      fault.construct([&] { return Operation::failure(outcome, route.context); });
+      route.failure.capture(fault.get());
     }
     else {
-      auto tagged = Operation::failure(returned.get(), context);
-      failure.capture(tagged);
+      auto tagged = Operation::failure(outcome, route.context);
+      route.failure.capture(tagged);
     }
     return false;
   }
 
-  template <class Failure>
-  bool run(const StageCall<Operation, Input>& call, Failure& failure)
+  template <class Failure, class ContextRef>
+  bool run(const StageCall<Operation, Input, ContextRef>& call, Failure& failure)
   {
-    returned.construct([&] { return call.invoke(); });
-    return finish(call.context, failure);
+    const FaultRoute route{.context = call.context, .failure = failure};
+    if constexpr (RETAIN) {
+      returned.construct([&] { return call.invoke(); });
+      return finish(returned.get(), route);
+    }
+    else {
+      auto outcome = call.invoke();
+      return finish(outcome, route);
+    }
   }
 };
 
@@ -96,41 +129,47 @@ struct StageFrame<Nested<Fn, Input>, OnFailure>
   using Tail = typename Child::LastStage;
   static constexpr std::size_t COUNT = 1 + ChainFrame<Tail, OnFailure>::COUNT;
   static constexpr bool ASYNC = false;
+  static constexpr bool AWAITS_FAILURE =
+      ChainFrame<Tail, OnFailure>::AWAITS_FAILURE;
 
   Held<Child> child;
   [[no_unique_address]] std::conditional_t<Child::HAS_CONTEXT, Held<Context>,
                                            Empty> context;
   // later stages can borrow from both the child chain and its context.
-  ChainFrame<Tail, OnFailure> stages;
+  [[no_unique_address]] ChainFrame<Tail, OnFailure> stages;
 
   typename Child::Value& value()
   {
     return stages.value();
   }
 
-  template <std::size_t I> auto locate(const StageCall<Operation, Input>& call)
+  template <std::size_t I, class ContextRef>
+  auto locate(const StageCall<Operation, Input, ContextRef>& call)
   {
     if constexpr (I == 0) {
       return LocatedStage{.frame = *this, .call = call};
     }
     else {
-      const Context* child_context = call.context;
       if constexpr (Child::HAS_CONTEXT) {
-        child_context = &context.get();
+        return stages.template locate<I - 1>(
+            ChainScope{.tail = child.get()._tail, .context = &context.get()});
       }
-      return stages.template locate<I - 1>(
-          ChainScope{.tail = child.get()._tail, .context = child_context});
+      else {
+        return stages.template locate<I - 1>(
+            ChainScope{.tail = child.get()._tail, .context = call.context});
+      }
     }
   }
 
-  template <class Failure>
-  bool run(const StageCall<Operation, Input>& call,
+  template <class Failure, class ContextRef>
+  bool run(const StageCall<Operation, Input, ContextRef>& call,
            [[maybe_unused]] Failure& failure)
   {
     child.construct([&] { return call.invoke(); });
     if constexpr (Child::HAS_CONTEXT) {
       context.construct([&] {
-        return Context{.frames = child.get()._frames, .parent = call.context};
+        return Context{.frames = child.get()._frames,
+                       .parent = _context_pointer(call.context)};
       });
     }
     return true;
@@ -140,6 +179,7 @@ struct StageFrame<Nested<Fn, Input>, OnFailure>
 template <class OnFailure> struct ChainFrame<Start, OnFailure>
 {
   static constexpr std::size_t COUNT = 0;
+  static constexpr bool AWAITS_FAILURE = false;
 
   ValueSlot<void>& value()
   {
@@ -155,15 +195,18 @@ struct ChainFrame<Stage<Previous, Operation>, OnFailure>
   static constexpr std::size_t COUNT = Earlier::COUNT + Current::COUNT;
 
   [[no_unique_address]] Earlier previous;
-  Current current;
+  static constexpr bool AWAITS_FAILURE =
+      Earlier::AWAITS_FAILURE || Current::AWAITS_FAILURE;
+
+  [[no_unique_address]] Current current;
 
   typename Operation::Value& value()
   {
     return current.value();
   }
 
-  template <std::size_t I>
-  auto locate(ChainScope<Stage<Previous, Operation>> scope)
+  template <std::size_t I, class ContextRef>
+  auto locate(ChainScope<Stage<Previous, Operation>, ContextRef> scope)
   {
     if constexpr (I < Earlier::COUNT) {
       return previous.template locate<I>(

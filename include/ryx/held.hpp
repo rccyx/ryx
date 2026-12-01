@@ -1,5 +1,5 @@
-#ifndef RYX_CHAIN_EXECUTE_HELD_HPP
-#define RYX_CHAIN_EXECUTE_HELD_HPP
+#ifndef RYX_HELD_HPP
+#define RYX_HELD_HPP
 
 #include <cstddef>
 #include <memory>
@@ -13,7 +13,7 @@ struct Empty
 {
 };
 
-// direct construction is needed for immovable expected payloads and awaiters.
+// direct construction preserves immovable stage values and elides terminal moves.
 template <class T> class Held
 {
   alignas(T) std::byte _storage[sizeof(T)];
@@ -64,4 +64,4 @@ template <class T> Held<T>::Held() noexcept = default;
 
 } // namespace ryx::detail
 
-#endif // RYX_CHAIN_EXECUTE_HELD_HPP
+#endif // RYX_HELD_HPP

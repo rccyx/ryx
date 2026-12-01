@@ -86,6 +86,22 @@ StartedCoroutine _matches_async_void_success()
   check(matched);
 }
 
+StartedCoroutine _matches_move_only_terminal_output()
+{
+  auto value = std::make_unique<int>(42);
+  const auto outcome = co_await ryx::run<"ReadyFailed">(_ready).match(
+      [&]() -> std::unique_ptr<int>&& { return std::move(value); },
+      ryx::on<"ReadyFailed">([](auto&) { return std::make_unique<int>(0); }));
+  check(!value && outcome && *outcome == 42);
+
+  const auto failed = co_await ryx::run<"Offline">(_offline).match(
+      [] { return std::make_unique<int>(0); }, ryx::on<"Offline">([](auto& fault) {
+        check(fault.cause == FetchError::unavailable);
+        return std::make_unique<int>(42);
+      }));
+  check(failed && *failed == 42);
+}
+
 } // namespace
 
 int main()
@@ -94,4 +110,5 @@ int main()
   check(_async_void().done());
   check(_awaits_async_void_failure().done());
   check(_matches_async_void_success().done());
+  check(_matches_move_only_terminal_output().done());
 }

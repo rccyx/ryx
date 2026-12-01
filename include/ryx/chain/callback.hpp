@@ -22,12 +22,17 @@ template <class Fn, class Value> decltype(auto) _invoke(Fn& fn, Value& value)
   if constexpr (std::is_same_v<Value, const Unit>) {
     static_assert(std::is_invocable_v<Fn&>,
                   "ryx callback after void takes no arguments");
-    return std::invoke(fn);
+    return fn();
   }
   else {
     static_assert(std::is_invocable_v<Fn&, Value&>,
                   "ryx callback must accept the previous value");
-    return std::invoke(fn, value);
+    if constexpr (std::is_member_pointer_v<Fn>) {
+      return std::invoke(fn, value);
+    }
+    else {
+      return fn(value);
+    }
   }
 }
 

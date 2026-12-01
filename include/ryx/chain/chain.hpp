@@ -2,22 +2,21 @@
 #define RYX_CHAIN_CHAIN_HPP
 
 #include "ryx/chain/callback.hpp"
+#include "ryx/chain/context.hpp"
 #include "ryx/chain/execute/async.hpp"
 #include "ryx/chain/execute/frames.hpp"
-#include "ryx/chain/execute/held.hpp"
 #include "ryx/chain/execute/sync.hpp"
 #include "ryx/chain/match.hpp"
 #include "ryx/chain/stage.hpp"
 #include "ryx/failure.hpp"
+#include "ryx/held.hpp"
 #include "ryx/result.hpp"
 #include "ryx/task.hpp"
 
 #include <expected>
-#include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
-#include <vector>
 
 namespace ryx::detail {
 
@@ -37,13 +36,13 @@ private:
   friend struct SyncExecutor;
   using LastStage = Tail;
   static constexpr bool HAS_CONTEXT = HasContext;
-  using Frames = std::conditional_t<HasContext, std::vector<std::string>, Empty>;
+  using Frames = std::conditional_t<HasContext, Breadcrumbs, Empty>;
 
   [[no_unique_address]] Tail _tail;
   [[no_unique_address]] Frames _frames;
 
 public:
-  explicit Chain(Tail tail, Frames frames = {})
+  explicit Chain(Tail&& tail, Frames&& frames = {})
       : _tail(std::move(tail))
       , _frames(std::move(frames))
   {
@@ -81,13 +80,11 @@ public:
   [[nodiscard]] auto ctx(std::string_view text) &&
   {
     if constexpr (HasContext) {
-      _frames.emplace_back(text);
+      _frames.append(text);
       return std::move(*this);
     }
     else {
-      std::vector<std::string> frames;
-      frames.emplace_back(text);
-      return Chain<Tail, true>(std::move(_tail), std::move(frames));
+      return Chain<Tail, true>(std::move(_tail), Breadcrumbs(text));
     }
   }
 
@@ -161,8 +158,8 @@ private:
   {
     if constexpr (ASYNC || AsyncArms) {
       using Indices = std::make_index_sequence<ChainFrame<Tail, OnFailure>::COUNT>;
-      return AsyncExecutor<Indices>::template run<R, AsyncArms>(
-          std::move(*this), std::move(terminal));
+      return AsyncExecutor<Indices>::template run<R>(std::move(*this),
+                                                     std::move(terminal));
     }
     else {
       return SyncExecutor::run<R>(*this,

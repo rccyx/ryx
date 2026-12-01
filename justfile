@@ -80,3 +80,6 @@ trading_sources := "benchmarks/trading/market.cpp benchmarks/trading/workflow.cp
 @bench-delays: bench-info
 	"${CXX:-c++}" {{bench_flags}} benchmarks/payments/delayed.cpp {{payment_sources}} -o build/bench/delayed
 	build/bench/delayed
+
+@bench-audit iterations="200000":
+	python3 benchmarks/audit.py --iterations {{iterations}}

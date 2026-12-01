@@ -1,6 +1,7 @@
 add_ryx_tests(
   composition.cpp
   execution/async_laziness.cpp
+  execution/async_segments.cpp
   execution/short_circuit.cpp
   execution/void_stages.cpp
   failure/context.cpp

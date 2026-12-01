@@ -2,7 +2,7 @@
 
 # **_Ryx_**
 
-**Exhaustive, zero-overhead error handling for C++23.**
+**Compile-time error pipelines for C++23. Tagged failures, exhaustive match, `std::expected` and coroutines in one flat state machine.**
 
 <br/>
 
@@ -25,11 +25,11 @@
 
 ## Overview
 
-Ryx is error handling for C++23, built on `std::expected`. If you know Rust, `.next()` is `?`, `.ctx()` is `anyhow`'s `context` and `.match()` is an exhaustive `match`, all in one chain. Steps with different error types chain together, the first failure short-circuits everything after it, and each failure arrives tagged with the step that produced it, its original cause and the context you attached. The match is exhaustive and checked by the compiler: a missing arm, a misspelled tag and a duplicated tag are all compile errors. Sync functions and coroutines mix in the same chain.
+Ryx is error handling for C++23, built on `std::expected`. If you know Rust, `.next()` is `?`, `.ctx()` is `anyhow`'s `context` and `.match()` is an exhaustive `match` (it's better here, you can return anything), all in one chain. Steps with different error types chain together, the first failure short-circuits everything after it, and each failure arrives tagged with the step that produced it, its original cause and the context you attached. The match is exhaustive and checked by the compiler: a missing arm, a misspelled tag and a duplicated tag are all compile errors. Sync functions and coroutines mix in the same chain.
 
-It's built to be fast. A full trading workflow (decode a binary quote, validate it, update the order book, make a risk-checked decision) runs in 24.04 ns per event with ryx, 1.81 ns over hand-written `std::expected` code on an Intel Core i7-1255U. That's 41.59 million events per second on one thread, with zero heap allocations. Across every benchmark scenario, `.match()` stays within 10 ns of the hand-written version. A sync chain compiles down to the same early-return branches you'd write by hand, and the library is header-only with no dependencies.
+It's built to be fast. Really fast. A full trading workflow (decode a binary quote, validate it, update the order book, make a risk-checked decision) runs in 24.04 ns per event with ryx, 1.81 ns over hand-written `std::expected` code on an upper mid range Intel i7. That's 41.59 million events per second on one thread, with zero heap allocations.
 
-The same client, three ways. It reads a config file, parses a port out of it and connects. Ryx first:
+Here's how it looks like in practice.
 
 ```cpp
 #include <ryx/ryx.hpp>
@@ -40,7 +40,7 @@ auto client_chain(std::string_view path)
 {
   // each step keeps its own error type and gets a tag
   return ryx::run<"ReadFailed">([path] { return read_file(path); })
-      .next<"ParseFailed">(parse_port)      // skipped if the read failed
+      .next<"ParseFailed">(parse_port)      // skipped if the read failed (short-circuits)
       .next<"ConnectFailed">(connect_port)  // skipped if the parse failed
       .ctx("starting client");              // attached to whatever fails
 }
@@ -51,7 +51,7 @@ int client_status(std::string_view path)
       [](Socket&) { return 0; },
       // exhaustive: a missing arm, a misspelled tag or an extra arm is a compile error
       ryx::on<"ReadFailed">([](const auto& failure) {
-        // failure.cause is the original IoError, not a wrapper
+        // failure.cause is the original IoError, not a wrapper (no catch, throw bubbling issues)
         return failure.cause == IoError::permission_denied ? 2 : 1;
       }),
       ryx::on<"ParseFailed">([](const auto&) { return 3; }),
@@ -140,6 +140,9 @@ I have problems with exceptions and with `std::expected`, and I break both down 
 
 <pre>
 <a href="#overview">Overview</a>
+├── <a href="#summary">Summary</a>
+│   ├── <a href="#the-core-problem-ryx-solves">The core problem ryx solves</a>
+│   └── <a href="#building-lazy-chains-run-and-next">Building lazy chains (run and next)</a>
 ├── <a href="#what-you-get">What you get</a>
 │   ├── <a href="#short-circuiting">Short-circuiting</a>
 │   ├── <a href="#same-error-type-different-tags">Same error type, different tags</a>
@@ -189,6 +192,36 @@ I have problems with exceptions and with `std::expected`, and I break both down 
 ├── <a href="#limits">Limits</a>
 └── <a href="#license">License</a>
 </pre>
+
+## Summary
+
+Ryx is a header-only C++23 error-handling library built on top of `std::expected`. It brings Rust-style ergonomic error propagation (`?`), diagnostic breadcrumbs (`anyhow::Context`), and compiler-enforced exhaustive pattern matching (`match`) into C++ without exceptions, RTTI or hand-written error enums. Tags and messages cost no runtime storage, and sync chains allocate no executor frames.
+
+### The core problem ryx solves
+
+C++23 introduced `std::expected<T, E>`, which solves the hidden control-flow issues of exceptions by putting errors in function signatures. However, chaining multiple `std::expected` functions together in real workflows exposes two major pain points:
+
+- **Error type mismatches:** `std::expected::and_then` requires every step in a pipeline to return the exact same error type `E`. If step 1 returns `IoError`, step 2 returns `JsonError`, and step 3 returns `NetError`, you have to manually define a wrapper struct or `std::variant`, write an enum to track which step failed, and manually check, convert and return early after every single call.
+- **Loss of context:** If two steps both return `std::errc::invalid_argument`, a raw error code doesn't tell you which step failed or what high-level task the application was performing.
+
+Ryx eliminates the wrapper types and early-return boilerplate by letting you chain heterogeneous `std::expected` functions directly while automatically generating a tagged failure union at compile time.
+
+### Building lazy chains (run and next)
+
+A ryx pipeline is a lazy value. Nothing executes when you construct it. Execution only begins when you consume the chain via `.match()`, convert it to a `ryx::Result`, or `co_await` it.
+
+```cpp
+auto client_chain(std::string_view path) {
+  return ryx::run<"ReadFailed">([path] { return read_file(path); })
+      .next<"ParseFailed">(parse_port)      // receives read_file's output; skipped on failure
+      .next<"ConnectFailed">(connect_port)  // receives parse_port's output; skipped on failure
+      .ctx("starting client");
+}
+```
+
+- **Short-circuiting:** The first step that returns an unexpected error immediately stops execution and skips all subsequent steps.
+- **Nested composition:** Calling `.next(other_chain_fn)` without a tag embeds a sub-chain directly into the parent chain. The child's tags merge into the parent's failure set automatically.
+- **Immediate dispatch (`.match()`):** You pass a success handler and one `ryx::on<"Tag">` handler for every tag in the chain (including nested chains). Missing a tag, misspelling a tag, adding a handler for a non-existent tag, duplicating a tag, or returning mismatched types across handlers all trigger compile-time errors.
 
 ## What you get
 
@@ -1206,7 +1239,7 @@ Could not load invoices [QueryFailed]
 
 A pipeline is a static tree of types. The compiler knows the stage sequence, the return types and whether each stage is sync or async before the program runs, so ryx lays out all memory in advance and compiles the abstraction away. There are no virtual functions and no `std::function`.
 
-Chain composition lives in `include/ryx/chain`. The sync and async executors live in `chain/execute`.
+Names in this section are internal.
 
 ### A chain is a type
 
@@ -1240,29 +1273,29 @@ Every `Stage`, `Tagged` operation and `Arm` marks its callable and its empty sta
 
 `FixedString<N>` uses C++20/23 non-type template parameters, so string literals like `"ParseFailed"` become part of the C++ type system. That makes tags and messages free at runtime.
 
-`Tags::append` checks each incoming tag against the tags already in the chain, including tags from nested children. The check uses a `TagSet` with one indexed base per entry.
+`Tags<Entries...>` enforces uniqueness through multiple inheritance. A `TagSet` inherits from a `TagKey<Tag>` per entry, and inheriting the same base twice is ill-formed, so a repeated tag fails at compile time across the whole chain, nested children included.
 
-`.match(on_value, ryx::on<"tag1">(...), ...)` checks coverage with `Tags::COVERS<Arms...>`. The pointer conversion to a given `TagKey` succeeds only when that tag appears once. `MatchReturn` checks that all arms return the same value type after unwrapping any `task<T>`.
+`.match(ok_handler, ryx::on<"tag1">(...), ...)` checks coverage with `Tags::COVERS<Arms...>`. It verifies through pointer convertibility that the arms are an exact one-to-one cover of every failure tag the chain can produce, and that every branch returns the same type.
 
 ### Sync chains
 
-A chain with only synchronous stages converts to a `Result` through `SyncExecutor::run`. A `.match()` with only synchronous arms uses the same executor on that chain.
+When no stage returns a `ryx::task<T>`, `Chain::ASYNC` is `false` at compile time. Converting to a `Result` or calling `.match()` then runs `Stage::sync`:
 
-1. It walks from `I = 0` to `COUNT` with compile-time recursion.
-2. Each step invokes its callable with the previous value, or with no arguments after `void`.
-3. An error outcome immediately calls `route.on_failure(failure)` and unwinds, skipping all remaining stages.
+1. It walks from `I = 0` to `COUNT` with compile-time recursion (`sync<R, I + 1>`).
+2. Each step evaluates `auto outcome = _invoke(op.fn, input)`.
+3. An error outcome immediately calls `route.error(failure)` and unwinds, skipping all remaining stages.
 
 Every call is a static template instantiation. At `-O2`/`-O3` on GCC and Clang, the compiler inlines the whole pipeline into a flat sequence of `if (!res) goto error;` jumps, identical to handwritten C++.
 
 ### Async chains
 
-An async stage makes the chain itself awaitable. An async match arm makes `.match()` return a task. Both run through `AsyncExecutor::run`, where the fold expression short-circuits on the first failure.
+When any stage or match handler returns a `ryx::task<T>`, the chain promotes to `ASYNC = true`. It becomes `co_await`-able and runs inside `AsyncExecutor::run`, where a C++17 fold expression short-circuits on the first failure:
 
 ```cpp
-(co_await StageAwaiter<Run, I>{run} && ...)
+((co_await StepAwaiter<Run, I>{run} && ...))
 ```
 
-A nested sub-pipeline (`.next(sub_chain_fn)`) doesn't get its own coroutine. `ChainFrame` stores the stages and their nested children in the executor's coroutine frame. `locate<I>()` uses a compile-time index to find a stage and bind it to its input.
+A nested sub-pipeline (`.next(sub_chain_fn)`) doesn't get its own coroutine. `Execution<Plan, Error>` flattens the whole pipeline tree, children included, into one contiguous struct, with steps as `StepRef`s indexed at compile time through `locate<I>()`.
 
 `Held<T>` manages aligned raw storage (`std::byte`) with placement-new, so immovable awaiters and `std::expected` values live inside the one outer coroutine frame.
 
@@ -1272,8 +1305,8 @@ The composed pipeline costs one executor coroutine, plus your own coroutines.
 
 Libraries that format or copy error context at every layer pay for it on the success path. Ryx pays only when a step fails (`context.hpp`):
 
-- A chain that never calls `.ctx()` reserves no space for context frames. `Chain<Tail, false>` replaces its `std::vector<std::string> _frames` with `Empty` (`[[no_unique_address]]`).
-- Entering a nested sub-chain doesn't merge vectors. It links the child's context to the parent's. The context node lives alongside the child for the duration of its execution.
+- A chain that never calls `.ctx()` stores nothing. `Chain<Pipeline, false>` replaces its `std::vector<std::string> _ctx` with `Empty` (`[[no_unique_address]]`).
+- Entering a nested sub-chain doesn't merge vectors. It creates a stack-allocated `Context{frames, parent_ptr}` node pointing at the outer chain's `Context`. While the pipeline succeeds, these pointers pass down the stack as a singly linked list.
 - When a step returns an error, `_collect_context()` walks the parent pointers and builds the `std::vector<std::string>` inside `Failure<Tag, E, Message>`.
 - If only one scope had context frames, `_collect_context()` moves that vector directly (`return std::move(*only)`) and copies no strings.
 
@@ -1407,6 +1440,19 @@ A chain is lazy and stores its callables by value.
 - Tasks are move-only and consumable once. Use `co_await std::move(pending)`.
 - A named chain is consumed with `std::move(chain)`.
 - Operations completed before a failure aren't rolled back. Use RAII.
+
+## Limits
+
+- Ryx doesn't print, log or serialize failures. The application owns presentation.
+- Ryx has no scheduler, worker pool or parallelism. Async execution is sequential.
+- Ryx doesn't convert exceptions into tagged failures. An exception escaping a stage propagates normally, and wrapping it at the call site makes it typed.
+- A chain has no `.resolve()`, `.result()`, `.done()`, `.unwrap()` or `.expect()`. It's consumed by assigning it to a `ryx::Result`, with `.match()`, or with `co_await`.
+- A tagged operation returns a supported result type. Plain values are rejected.
+- Tags are unique across the whole chain, nested chains included. Each tagged operation takes at most one non-empty message.
+- Editor autocomplete for string-literal tags isn't provided. The compiler does the validation.
+- Nesting depth and context count have no fixed limit. Template instantiation depth, compile time and memory bound extreme chains.
+- Runtime context construction can allocate, including when the chain succeeds.
+- The first `.ctx()` on a chain changes its type.
 
 ## License
 

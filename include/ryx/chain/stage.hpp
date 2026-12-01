@@ -57,6 +57,12 @@ struct Tagged
   [[no_unique_address]] Fn fn;
 
   template <class Returned>
+  static Fault failure(Returned& returned, [[maybe_unused]] NoContext context)
+  {
+    return {.cause = std::move(returned).error(), .ctx = {}};
+  }
+
+  template <class Returned>
   static Fault failure(Returned& returned, const Context* context)
   {
     return {.cause = std::move(returned).error(),

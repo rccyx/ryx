@@ -126,11 +126,51 @@ void _context_owns_text_after_the_source_changes()
   check(failure.ctx == std::vector<std::string>{"original"});
 }
 
+void _empty_context_is_preserved_during_promotion()
+{
+  std::string text = "second";
+  auto plan = ryx::run<"Failed">(
+                  []() -> std::expected<void, int> { return std::unexpected(42); })
+                  .ctx("")
+                  .ctx(text);
+  text.clear();
+  const ryx::Result outcome = std::move(plan);
+  check(!outcome);
+  const auto& failure =
+      check_alternative<ryx::Failure<"Failed", int>>(outcome.error());
+  check(failure.ctx == std::vector<std::string>{"", "second"});
+}
+
+StartedCoroutine _contextless_root_enters_contextful_child(ManualEvent& event)
+{
+  const auto outcome =
+      co_await ryx::run<"Parent">([] { return std::expected<void, int>{}; })
+          .next([&] {
+            return ryx::run<"Child">([&] { return _fail(event); }).ctx("child");
+          })
+          .next<"Skipped">([] { return std::expected<void, int>{}; });
+  check(!outcome);
+  const auto& failure =
+      check_alternative<ryx::Failure<"Child", int>>(outcome.error());
+  check(failure.ctx == std::vector<std::string>{"child"});
+}
+
+void _async_child_has_own_context()
+{
+  ManualEvent event;
+  const auto run = _contextless_root_enters_contextful_child(event);
+  check(event.has_waiter());
+  event.signal();
+  check(run.done());
+}
+
 } // namespace
 
 int main()
 {
   _context_owns_text_after_the_source_changes();
+  _empty_context_is_preserved_during_promotion();
+  _async_child_has_own_context();
   _unbounded_owned_context_keeps_order();
   _nested_context_crosses_contextless_chains();
   _context_from_successful_child_does_not_leak();

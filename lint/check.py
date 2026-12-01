@@ -11,7 +11,8 @@ PUBLIC = {"failure.hpp", "result.hpp", "ryx.hpp", "task.hpp"}
 DEPENDENCIES = {
     "failure.hpp": set(),
     "result.hpp": set(),
-    "task.hpp": set(),
+    "task.hpp": {"task_output.hpp"},
+    "task_output.hpp": {"held.hpp"},
     "chain/context.hpp": set(),
     "chain/callback.hpp": {"task.hpp"},
     "chain/tags.hpp": {"failure.hpp", "result.hpp"},
@@ -20,18 +21,18 @@ DEPENDENCIES = {
         "chain/callback.hpp", "chain/context.hpp", "chain/tags.hpp",
         "failure.hpp", "result.hpp", "task.hpp",
     },
-    "chain/execute/held.hpp": set(),
+    "held.hpp": set(),
     "chain/execute/frames.hpp": {
-        "chain/callback.hpp", "chain/context.hpp", "chain/execute/held.hpp", "chain/stage.hpp",
+        "chain/callback.hpp", "chain/context.hpp", "held.hpp", "chain/stage.hpp",
     },
     "chain/execute/sync.hpp": {"chain/callback.hpp", "chain/context.hpp"},
     "chain/execute/async.hpp": {
         "chain/callback.hpp", "chain/context.hpp", "chain/execute/frames.hpp",
-        "chain/execute/held.hpp", "chain/match.hpp", "task.hpp",
+        "held.hpp", "chain/match.hpp", "task.hpp", "task_output.hpp",
     },
     "chain/chain.hpp": {
-        "chain/callback.hpp", "chain/execute/async.hpp", "chain/execute/frames.hpp",
-        "chain/execute/held.hpp", "chain/execute/sync.hpp", "chain/match.hpp",
+        "chain/callback.hpp", "chain/context.hpp", "chain/execute/async.hpp", "chain/execute/frames.hpp",
+        "held.hpp", "chain/execute/sync.hpp", "chain/match.hpp",
         "chain/stage.hpp", "failure.hpp", "result.hpp", "task.hpp",
     },
     "ryx.hpp": {

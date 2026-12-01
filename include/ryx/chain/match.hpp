@@ -6,7 +6,6 @@
 #include "ryx/failure.hpp"
 
 #include <concepts>
-#include <functional>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -29,7 +28,7 @@ template <FixedString Tag, class Fn> struct Arm
   {
     static_assert(std::is_invocable_v<Fn&, Failure<Tag, E, Message>&>,
                   "ryx error handler must accept its tagged failure type");
-    return std::invoke(fn, failure);
+    return _invoke(fn, failure);
   }
 };
 

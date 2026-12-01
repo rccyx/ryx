@@ -115,17 +115,30 @@ void _verify_scenario(const Group& group, const Scenario& scenario)
 void _measure(const Scenario& scenario, const Group& group)
 {
   std::printf("%-18s", scenario.name);
-  for (const auto workflow : group.workflows) {
+#ifdef RYX_BENCH_AUDIT
+  std::array<bench::Allocations, 3> allocated{};
+#endif
+  for (std::size_t i = 0; i < group.workflows.size(); ++i) {
+    const auto workflow = group.workflows[i];
     bench::start_allocations();
     for (const auto& sample : scenario.orders) {
       _verify(workflow, sample);
     }
     const auto counts = bench::stop_allocations();
+#ifdef RYX_BENCH_AUDIT
+    allocated[i] = counts;
+#endif
     const auto orders = static_cast<double>(scenario.orders.size());
     std::printf("%10.1f / %-8.1f", static_cast<double>(counts.calls) / orders,
                 static_cast<double>(counts.bytes) / orders);
   }
   std::puts("");
+#ifdef RYX_BENCH_AUDIT
+  for (std::size_t i = 0; i < allocated.size(); ++i) {
+    std::printf("RYX_ALLOC,%s,%s,%zu,%zu,%zu,%zu\n", group.name, scenario.name,
+                i, allocated[i].calls, allocated[i].bytes, scenario.orders.size());
+  }
+#endif
 }
 
 #else
@@ -192,6 +205,12 @@ void _measure(const Group& group, const Timing& timing)
     }
   }
 
+#ifdef RYX_BENCH_AUDIT
+  for (std::size_t round = 0; round < samples[0].size(); ++round) {
+    std::printf("RYX_SAMPLE,%s,%s,%.9f,%.9f,%.9f\n", group.name, scenario.name,
+                samples[0][round], samples[1][round], samples[2][round]);
+  }
+#endif
   std::printf("%-18s", scenario.name);
   for (auto& values : samples) {
     std::ranges::sort(values);

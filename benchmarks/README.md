@@ -488,3 +488,19 @@ Absolute differences use unrounded timings. The benchmark also prints relative p
 | [payments/main.cpp](payments/main.cpp) | Fast payment measurements |
 | [payments/delayed.cpp](payments/delayed.cpp) | Simulated latency measurements |
 | [allocations.cpp](allocations.cpp) | Allocation counting |
+
+## Bottleneck audit
+
+```sh
+just bench-audit
+python3 benchmarks/audit.py --iterations 500000 --repeats 5 --cpu 2
+python3 benchmarks/audit.py --against ../ryx-previous
+```
+
+The audit compares all ten fast scenarios with the corresponding handwritten C++ implementation. It ranks the median of the paired timing differences and prints the observed minimum and maximum. A range crossing zero means some samples favored each implementation.
+
+Allocation counting runs in separate executables. The report gives additional calls and requested bytes per operation. It also records the workflow entry symbols' machine-code sizes, compiler-estimated stack usage, object sizes and disassembly under `build/audit/`. Stack estimates and symbol sizes exclude callees. Requested heap bytes aren't peak resident memory.
+
+With `--against`, both versions compile against the current benchmark source using the same flags. The audit alternates execution order and reports changes in incremental overhead. Non-overlapping observed timing ranges are a screening signal, not a statistical guarantee.
+
+The audit requires Python 3.10+, a C++23 GCC-compatible compiler with `-fstack-usage`, and GNU binutils. CPU pinning is optional on Linux. Hardware counters are outside this audit. The library headers and ordinary benchmark commands have no new dependencies.

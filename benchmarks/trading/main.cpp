@@ -211,7 +211,8 @@ Observation _execute(Workflow workflow, const Feed& feed)
 
 void _measure(const Scenario& scenario, const Feed& feed)
 {
-  for (const auto& impl : IMPLEMENTATIONS) {
+  for (std::size_t i = 0; i < IMPLEMENTATIONS.size(); ++i) {
+    const auto& impl = IMPLEMENTATIONS[i];
     bench::start_allocations();
     const auto observed = _execute(impl.run, feed);
     const auto allocation = bench::stop_allocations();
@@ -220,6 +221,10 @@ void _measure(const Scenario& scenario, const Feed& feed)
     std::printf("%-19s%-15s%12.2f%15.2f\n", scenario.name, impl.name,
                 static_cast<double>(allocation.calls) / count,
                 static_cast<double>(allocation.bytes) / count);
+#ifdef RYX_BENCH_AUDIT
+    std::printf("RYX_ALLOC,Trading,%s,%zu,%zu,%zu,%zu\n", scenario.name, i,
+                allocation.calls, allocation.bytes, feed.packets.size());
+#endif
   }
 }
 
@@ -280,6 +285,12 @@ void _measure(const Scenario& scenario, const Feed& feed)
       samples[index][round] = _batch(IMPLEMENTATIONS[index].run, feed);
     }
   }
+#ifdef RYX_BENCH_AUDIT
+  for (std::size_t round = 0; round < samples[0].size(); ++round) {
+    std::printf("RYX_SAMPLE,Trading,%s,%.9f,%.9f,%.9f\n", scenario.name,
+                samples[0][round], samples[1][round], samples[2][round]);
+  }
+#endif
   for (auto& values : samples) {
     std::ranges::sort(values);
   }

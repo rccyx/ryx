@@ -1,37 +1,19 @@
 #ifndef RYX_TASK_HPP
 #define RYX_TASK_HPP
 
-#include <cassert>
+#include "ryx/task_output.hpp"
+
 #include <coroutine>
 #include <exception>
-#include <optional>
 #include <utility>
 
 namespace ryx {
 
 namespace detail {
 
-template <class T> class TaskOutput
+template <class T> struct OutputLink
 {
-  std::optional<T> _value;
-
-public:
-  template <class U> void return_value(U&& output)
-  {
-    _value.emplace(std::forward<U>(output));
-  }
-
-  T take()
-  {
-    assert(_value.has_value());
-    return std::move(*_value);
-  }
-};
-
-template <> struct TaskOutput<void>
-{
-  void return_void() noexcept {}
-  void take() const noexcept {}
+  TaskOutput<T>* output = nullptr;
 };
 
 struct ResumeContinuation
@@ -62,8 +44,15 @@ public:
   struct promise_type : detail::TaskOutput<T>
   {
     std::coroutine_handle<> continuation = std::noop_coroutine();
-    // keep the promise layout identical across translation units
-    std::exception_ptr exception;
+
+    promise_type() noexcept = default;
+
+    template <class Chain>
+    promise_type([[maybe_unused]] Chain& chain,
+                 detail::OutputLink<T>& link) noexcept
+    {
+      link.output = this;
+    }
 
     task get_return_object() noexcept
     {
@@ -79,29 +68,47 @@ public:
     {
       return {};
     }
-
-    void unhandled_exception() noexcept
-    {
-      exception = std::current_exception();
-    }
   };
 
 private:
   class Awaiter
   {
   private:
-    Handle _frame;
+    Handle _frame{};
 
   public:
+    Awaiter() noexcept = default;
+
     explicit Awaiter(Handle frame) noexcept
         : _frame(frame)
     {
     }
     Awaiter(const Awaiter&) = delete;
     Awaiter& operator=(const Awaiter&) = delete;
+    Awaiter& operator=(Awaiter&& other) noexcept
+    {
+      if (this != &other) {
+        reset();
+        _frame = std::exchange(other._frame, {});
+      }
+      return *this;
+    }
+
     ~Awaiter()
     {
-      _frame.destroy();
+      reset();
+    }
+
+    [[nodiscard]] explicit operator bool() const noexcept
+    {
+      return static_cast<bool>(_frame);
+    }
+
+    void reset() noexcept
+    {
+      if (_frame) {
+        std::exchange(_frame, {}).destroy();
+      }
     }
 
     [[nodiscard]] bool await_ready() const noexcept
@@ -117,11 +124,7 @@ private:
 
     T await_resume()
     {
-      auto& promise = _frame.promise();
-      if (promise.exception) {
-        std::rethrow_exception(promise.exception);
-      }
-      return promise.take();
+      return _frame.promise().take();
     }
   };
 
