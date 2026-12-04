@@ -6,6 +6,10 @@
 
 #include <optional>
 
+#if !defined(__cpp_exceptions)
+#  error "the task consumer must compile with exceptions enabled"
+#endif
+
 int main()
 {
   // a task can cross this boundary only if both translation units agree on its
