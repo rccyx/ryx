@@ -19,7 +19,7 @@ void _exit_on_terminate()
   std::set_terminate([] { std::_Exit(91); });
 }
 
-void _terminate_from_match()
+void terminate_from_match()
 {
   ryx::run<"ReadFailed">([]() -> std::expected<void, std::errc> {
     return std::unexpected(std::errc::io_error);
@@ -40,7 +40,7 @@ StartedCoroutine _await_value(ryx::task<int>& pending)
   check(co_await std::move(pending) == 42);
 }
 
-void _await_consumed_task()
+void await_consumed_task()
 {
   auto pending = _read_once();
   check(_await_value(pending).done());
@@ -57,10 +57,10 @@ int main(int argc, char** argv)
   }
   const std::string_view scenario = argv[1];
   if (scenario == "terminate_from_match") {
-    _terminate_from_match();
+    terminate_from_match();
   }
   else if (scenario == "await_consumed") {
-    _await_consumed_task();
+    await_consumed_task();
   }
   return 2;
 }

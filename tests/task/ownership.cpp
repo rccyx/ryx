@@ -12,13 +12,20 @@ namespace {
 static_assert(!std::is_copy_constructible_v<ryx::task<int>>);
 static_assert(std::is_move_constructible_v<ryx::task<int>>);
 
+template <class T>
+concept DirectlyAwaitable =
+    requires(T&& pending) { std::forward<T>(pending).operator co_await(); };
+
+static_assert(DirectlyAwaitable<ryx::task<int>>);
+static_assert(!DirectlyAwaitable<ryx::task<int>&>);
+
 ryx::task<void> _read_when_awaited(std::shared_ptr<int> value)
 {
   check(*value == 42);
   co_return;
 }
 
-void _move_assignment_releases_unstarted_frame()
+void move_assignment_releases_unstarted_frame()
 {
   auto first = std::make_shared<int>(42);
   auto second = std::make_shared<int>(42);
@@ -33,7 +40,7 @@ void _move_assignment_releases_unstarted_frame()
   check(replacement.expired());
 }
 
-void _dropping_unawaited_task_releases_its_capture()
+void dropping_unawaited_task_releases_its_capture()
 {
   auto value = std::make_shared<int>(42);
   const std::weak_ptr<int> retained = value;
@@ -48,6 +55,6 @@ void _dropping_unawaited_task_releases_its_capture()
 
 int main()
 {
-  _move_assignment_releases_unstarted_frame();
-  _dropping_unawaited_task_releases_its_capture();
+  move_assignment_releases_unstarted_frame();
+  dropping_unawaited_task_releases_its_capture();
 }
