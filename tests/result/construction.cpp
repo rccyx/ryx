@@ -23,13 +23,13 @@ static_assert(
 static_assert(
     std::same_as<decltype(std::declval<Result<int, Code>>().value()), int&&>);
 
-void _unwraps_payload_before_type_erasure()
+void unwraps_payload_before_type_erasure()
 {
   const Result<std::any, Code> erased = ok(42);
   check(erased && std::any_cast<int>(&*erased) != nullptr);
 }
 
-void _same_payload_and_cause_types_keep_distinct_branches()
+void same_payload_and_cause_types_keep_distinct_branches()
 {
   const Result<Code, Code> success = ok(Code::invalid_argument);
   const Result<Code, Code> failure = err(Code::invalid_argument);
@@ -41,6 +41,6 @@ void _same_payload_and_cause_types_keep_distinct_branches()
 
 int main()
 {
-  _unwraps_payload_before_type_erasure();
-  _same_payload_and_cause_types_keep_distinct_branches();
+  unwraps_payload_before_type_erasure();
+  same_payload_and_cause_types_keep_distinct_branches();
 }
