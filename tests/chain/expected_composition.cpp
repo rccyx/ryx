@@ -6,7 +6,6 @@
 #include <expected>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -74,8 +73,7 @@ auto _login(int id, std::string password)
                  });
                })
             .next<"TokenFailed">([](LoginData& data) -> ryx::Result<int, bool> {
-              auto values = std::tie(data.user.id, data.session.id);
-              return ryx::ok(std::get<0>(values) + std::get<1>(values));
+              return ryx::ok(data.user.id + data.session.id);
             })
             .ctx("creating session");
       })
@@ -90,7 +88,7 @@ using TokenFailure = ryx::Failure<"TokenFailed", bool>;
 using Outcome = ryx::Result<
     int, std::variant<LookupFailure, AuthFailure, SessionFailure, TokenFailure>>;
 
-void _passes_captured_and_structured_values_between_mixed_stages()
+void passes_owned_login_values_between_mixed_stages()
 {
   auto plan = _login(20, "valid");
   static_assert(std::same_as<decltype(plan)::Outcome, Outcome>);
@@ -104,7 +102,7 @@ void _passes_captured_and_structured_values_between_mixed_stages()
   check(native && *native == "41");
 }
 
-void _preserves_nested_tags_and_messages_when_transforming_outcomes()
+void preserves_nested_tags_and_messages_when_transforming_outcomes()
 {
   const Outcome failure = _login(20, "invalid");
   auto mapped = failure.transform([](int) -> std::string { fail_check(); });
@@ -123,7 +121,7 @@ void _preserves_nested_tags_and_messages_when_transforming_outcomes()
   check(recovered && *recovered == 0);
 }
 
-void _matches_native_and_custom_failures_using_the_original_tags()
+void matches_native_and_custom_failures_using_the_original_tags()
 {
   auto code = [](int id) {
     return _login(id, "invalid")
@@ -146,7 +144,7 @@ void _matches_native_and_custom_failures_using_the_original_tags()
 
 int main()
 {
-  _passes_captured_and_structured_values_between_mixed_stages();
-  _preserves_nested_tags_and_messages_when_transforming_outcomes();
-  _matches_native_and_custom_failures_using_the_original_tags();
+  passes_owned_login_values_between_mixed_stages();
+  preserves_nested_tags_and_messages_when_transforming_outcomes();
+  matches_native_and_custom_failures_using_the_original_tags();
 }

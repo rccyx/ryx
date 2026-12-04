@@ -23,6 +23,12 @@ enum class ConfigError
   unavailable
 };
 
+struct ReadPolicy
+{
+  int input;
+  bool recover;
+};
+
 struct Observation
 {
   int transforms = 0;
@@ -37,13 +43,13 @@ using ReadFailure =
 using WriteFailure = ryx::Failure<"WriteFailed", bool>;
 using Outcome = ryx::Result<std::string, std::variant<ReadFailure, WriteFailure>>;
 
-auto _configuration(int input, bool recover, Observation& observed)
+auto _configuration(ReadPolicy policy, Observation& observed)
 {
   return ryx::run<"ReadFailed">([=, &observed] {
            const std::expected<int, ReadError> raw =
-               input == 0 ? std::expected<int, ReadError>(std::unexpect,
-                                                          ReadError::unavailable)
-                          : std::expected<int, ReadError>(input);
+               policy.input == 0 ? std::expected<int, ReadError>(
+                                       std::unexpect, ReadError::unavailable)
+                                 : std::expected<int, ReadError>(policy.input);
 
            return raw
                .transform([&](int value) {
@@ -63,7 +69,7 @@ auto _configuration(int input, bool recover, Observation& observed)
                      ++observed.recoveries;
                      check(cause == ReadError::unavailable ||
                            cause == ReadError::invalid);
-                     if (recover) {
+                     if (policy.recover) {
                        return "backup";
                      }
                      return std::unexpected(ReadError::exhausted);
@@ -83,10 +89,10 @@ auto _configuration(int input, bool recover, Observation& observed)
       .ctx("loading configuration");
 }
 
-void _native_monadic_success_preserves_value_and_skips_recovery()
+void native_monadic_success_preserves_value_and_skips_recovery()
 {
   Observation observed;
-  auto plan = _configuration(42, false, observed);
+  auto plan = _configuration({.input = 42, .recover = false}, observed);
   static_assert(std::same_as<decltype(plan)::Outcome, Outcome>);
   check(observed.transforms == 0 && observed.writes == 0);
 
@@ -97,20 +103,20 @@ void _native_monadic_success_preserves_value_and_skips_recovery()
   check(observed.writes == 1);
 }
 
-void _native_recovery_resumes_the_pipeline()
+void native_recovery_resumes_the_pipeline()
 {
   Observation observed;
-  Outcome result = _configuration(0, true, observed);
+  Outcome result = _configuration({.input = 0, .recover = true}, observed);
   check(result && *result == "backup:saved");
   check(observed.transforms == 0 && observed.validations == 0);
   check(observed.recoveries == 1 && observed.translations == 0);
   check(observed.writes == 1);
 }
 
-void _native_failure_translation_preserves_stage_identity()
+void native_failure_translation_preserves_stage_identity()
 {
   Observation observed;
-  Outcome result = _configuration(-1, false, observed);
+  Outcome result = _configuration({.input = -1, .recover = false}, observed);
   check(!result);
   const auto& failure = check_alternative<ReadFailure>(result.error());
   check(failure.tag() == "ReadFailed");
@@ -122,7 +128,7 @@ void _native_failure_translation_preserves_stage_identity()
   check(observed.writes == 0);
 }
 
-void _native_extraction_and_fallbacks_can_feed_fallible_stages()
+void native_extraction_and_fallbacks_can_feed_fallible_stages()
 {
   const ryx::Result result =
       ryx::run<"ReadFailed">([]() -> std::expected<int, ReadError> {
@@ -141,8 +147,8 @@ void _native_extraction_and_fallbacks_can_feed_fallible_stages()
 
 int main()
 {
-  _native_monadic_success_preserves_value_and_skips_recovery();
-  _native_recovery_resumes_the_pipeline();
-  _native_failure_translation_preserves_stage_identity();
-  _native_extraction_and_fallbacks_can_feed_fallible_stages();
+  native_monadic_success_preserves_value_and_skips_recovery();
+  native_recovery_resumes_the_pipeline();
+  native_failure_translation_preserves_stage_identity();
+  native_extraction_and_fallbacks_can_feed_fallible_stages();
 }

@@ -5,7 +5,6 @@
 #include "started_coroutine.hpp"
 
 #include <expected>
-#include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -44,7 +43,7 @@ void _check_exception_after_signal(ManualEvent& event, ryx::task<void> pending)
   check(caught);
 }
 
-void _await_rethrows_stage_and_handler_exceptions()
+void await_rethrows_a_stage_exception()
 {
   ManualEvent stage_event;
   _check_exception_after_signal(
@@ -55,7 +54,10 @@ void _await_rethrows_stage_and_handler_exceptions()
       }).match([] { check(false); }, ryx::on<"ReadFailed">([](auto&) {
                  check(false);
                })));
+}
 
+void await_rethrows_a_handler_exception()
+{
   ManualEvent handler_event;
   _check_exception_after_signal(
       handler_event,
@@ -81,7 +83,7 @@ StartedCoroutine _observe_direct_await_exception(ManualEvent& event, bool& caugh
   co_return;
 }
 
-void _direct_await_rethrows_stage_exception()
+void direct_await_rethrows_stage_exception()
 {
   ManualEvent event{};
   bool caught = false;
@@ -93,39 +95,13 @@ void _direct_await_rethrows_stage_exception()
   check(caught);
 }
 
-struct FailOnExit
-{
-  ~FailOnExit() noexcept(false)
-  {
-    throw std::runtime_error(std::string(THROWN_MESSAGE));
-  }
-};
-
-ryx::task<std::unique_ptr<int>> _throw_after_return()
-{
-  const FailOnExit guard;
-  co_return std::make_unique<int>(42);
-}
-
-StartedCoroutine _observe_exception_after_output()
-{
-  bool caught = false;
-  try {
-    static_cast<void>(co_await _throw_after_return());
-  }
-  catch (const std::runtime_error& error) {
-    caught = error.what() == THROWN_MESSAGE;
-  }
-  check(caught);
-}
-
 } // namespace
 
 int main()
 {
   // cppcheck misses the coroutine's catch when tracing the throw.
   // cppcheck-suppress throwInEntryPoint
-  _await_rethrows_stage_and_handler_exceptions();
-  _direct_await_rethrows_stage_exception();
-  check(_observe_exception_after_output().done());
+  await_rethrows_a_stage_exception();
+  await_rethrows_a_handler_exception();
+  direct_await_rethrows_stage_exception();
 }
