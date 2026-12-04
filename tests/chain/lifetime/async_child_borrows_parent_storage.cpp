@@ -34,7 +34,7 @@ auto _borrow_from_parent(ManualEvent& event)
       });
 }
 
-void _promotes_async_child_and_keeps_parent_storage_alive()
+void promotes_async_child_and_keeps_parent_storage_alive()
 {
   ManualEvent event;
   auto pending = _borrow_from_parent(event).match(
@@ -46,7 +46,7 @@ void _promotes_async_child_and_keeps_parent_storage_alive()
   check(resume_awaited<std::size_t>(event, std::move(pending)) == 10);
 }
 
-void _direct_await_keeps_intermediate_storage_alive()
+void direct_await_keeps_intermediate_storage_alive()
 {
   ManualEvent event{};
   auto chain = _borrow_from_parent(event);
@@ -64,6 +64,6 @@ void _direct_await_keeps_intermediate_storage_alive()
 
 int main()
 {
-  _promotes_async_child_and_keeps_parent_storage_alive();
-  _direct_await_keeps_intermediate_storage_alive();
+  promotes_async_child_and_keeps_parent_storage_alive();
+  direct_await_keeps_intermediate_storage_alive();
 }

@@ -14,7 +14,7 @@
 
 namespace {
 
-void _promotes_sync_prefix_with_immovable_value()
+void promotes_sync_prefix_with_immovable_value()
 {
   auto pending =
       ryx::run<"CreateFailed">(
@@ -33,7 +33,7 @@ void _promotes_sync_prefix_with_immovable_value()
   check(output == 1);
 }
 
-void _sync_suffix_retains_immovable_value_after_async()
+void sync_suffix_retains_immovable_value_after_async()
 {
   ManualEvent event{};
   int alive = 0;
@@ -67,6 +67,6 @@ void _sync_suffix_retains_immovable_value_after_async()
 
 int main()
 {
-  _promotes_sync_prefix_with_immovable_value();
-  _sync_suffix_retains_immovable_value_after_async();
+  promotes_sync_prefix_with_immovable_value();
+  sync_suffix_retains_immovable_value_after_async();
 }

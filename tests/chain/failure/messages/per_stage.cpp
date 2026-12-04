@@ -59,7 +59,7 @@ template <bool Async> auto _observe(int fail)
       ryx::on<"Second">(report));
 }
 
-void _each_stage_has_its_own_optional_msg()
+void each_stage_has_its_own_optional_msg()
 {
   const Observation expected[] = {
       {.value = 3, .tag = {},       .msg = {}     },
@@ -80,5 +80,5 @@ void _each_stage_has_its_own_optional_msg()
 
 int main()
 {
-  _each_stage_has_its_own_optional_msg();
+  each_stage_has_its_own_optional_msg();
 }

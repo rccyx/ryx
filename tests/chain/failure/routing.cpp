@@ -61,7 +61,7 @@ std::expected<int, std::errc> _check_bind(int port)
   return port;
 }
 
-void _routes_each_failure_and_keeps_exact_types()
+void routes_each_failure_and_keeps_exact_types()
 {
   struct Case
   {
@@ -119,5 +119,5 @@ void _routes_each_failure_and_keeps_exact_types()
 
 int main()
 {
-  _routes_each_failure_and_keeps_exact_types();
+  routes_each_failure_and_keeps_exact_types();
 }

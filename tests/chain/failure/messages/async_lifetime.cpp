@@ -57,7 +57,7 @@ auto _match_nested(ManualEvent& read, ManualEvent& report)
       ryx::on<"PublishFailed">([](auto&) { return std::string_view{}; }));
 }
 
-void _nested_async_msg_outlives_the_chain()
+void nested_async_msg_outlives_the_chain()
 {
   ManualEvent read;
   ManualEvent report;
@@ -87,7 +87,7 @@ StartedCoroutine _await_nested(ManualEvent& read, std::string_view& observed)
   observed = Fault::msg();
 }
 
-void _async_conversion_retains_msg()
+void async_conversion_retains_msg()
 {
   ManualEvent read;
   std::string_view observed;
@@ -101,6 +101,6 @@ void _async_conversion_retains_msg()
 
 int main()
 {
-  _nested_async_msg_outlives_the_chain();
-  _async_conversion_retains_msg();
+  nested_async_msg_outlives_the_chain();
+  async_conversion_retains_msg();
 }

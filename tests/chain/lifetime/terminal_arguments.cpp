@@ -28,7 +28,7 @@ ryx::task<std::size_t> _read_after_signal(ManualEvent& event,
   co_return text.size();
 }
 
-void _awaits_async_success_before_releasing_values()
+void awaits_async_success_before_releasing_values()
 {
   ManualEvent event;
   auto pending =
@@ -46,7 +46,7 @@ void _awaits_async_success_before_releasing_values()
         HELD_TEXT.size());
 }
 
-void _async_failure_handler_promotes_sync_chain_and_owns_cause()
+void async_failure_handler_promotes_sync_chain_and_owns_cause()
 {
   ManualEvent event;
   auto pending = ryx::run<"ReadFailed">([]() -> std::expected<int, std::string> {
@@ -104,7 +104,7 @@ auto _nested_query(ManualEvent& query, ManualEvent& report)
              ryx::on<"PublishFailed">([](auto&) { return -3; }));
 }
 
-void _nested_failure_skips_suffix_and_owns_async_handler_context()
+void nested_failure_skips_suffix_and_owns_async_handler_context()
 {
   ManualEvent query;
   ManualEvent report;
@@ -119,7 +119,7 @@ void _nested_failure_skips_suffix_and_owns_async_handler_context()
   check(run.done() && output == 42);
 }
 
-void _cancels_suspended_error_handler()
+void cancels_suspended_error_handler()
 {
   ManualEvent query;
   ManualEvent report;
@@ -136,8 +136,8 @@ void _cancels_suspended_error_handler()
 
 int main()
 {
-  _awaits_async_success_before_releasing_values();
-  _async_failure_handler_promotes_sync_chain_and_owns_cause();
-  _nested_failure_skips_suffix_and_owns_async_handler_context();
-  _cancels_suspended_error_handler();
+  awaits_async_success_before_releasing_values();
+  async_failure_handler_promotes_sync_chain_and_owns_cause();
+  nested_failure_skips_suffix_and_owns_async_handler_context();
+  cancels_suspended_error_handler();
 }

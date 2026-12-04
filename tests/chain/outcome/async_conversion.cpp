@@ -48,7 +48,7 @@ auto _port_prefix(std::optional<int> port)
       });
 }
 
-void _converts_prefix_to_its_typed_result()
+void converts_prefix_to_its_typed_result()
 {
   auto plan = _port_prefix(8080);
   static_assert(std::same_as<decltype(plan)::Outcome, PortOutcome>);
@@ -85,7 +85,7 @@ StartedCoroutine _await_invalid_port(std::optional<int>& published_port)
         std::errc::result_out_of_range);
 }
 
-void _sync_failure_skips_async_suffix()
+void sync_failure_skips_async_suffix()
 {
   std::optional<int> published_port;
   check(_await_invalid_port(published_port).done());
@@ -104,7 +104,7 @@ StartedCoroutine _result_async(ManualEvent& event, std::optional<int>& output)
   output = *check_alternative<Failure>(outcome.error()).cause;
 }
 
-void _result_async_is_lazy()
+void converting_to_task_keeps_the_chain_lazy()
 {
   ManualEvent event;
   std::optional<int> output;
@@ -118,7 +118,7 @@ void _result_async_is_lazy()
 
 int main()
 {
-  _converts_prefix_to_its_typed_result();
-  _sync_failure_skips_async_suffix();
-  _result_async_is_lazy();
+  converts_prefix_to_its_typed_result();
+  sync_failure_skips_async_suffix();
+  converting_to_task_keeps_the_chain_lazy();
 }

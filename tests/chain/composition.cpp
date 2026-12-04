@@ -101,7 +101,7 @@ const Fault<Tag>& _order_failure(const Order& order)
   return check_alternative<Fault<Tag>>(order.outcome->error());
 }
 
-void _composes_sibling_and_nested_chains()
+void composes_sibling_and_nested_chains()
 {
   Order order;
   check(_place_order(3, order).done());
@@ -109,7 +109,7 @@ void _composes_sibling_and_nested_chains()
   check(order.published == 40);
 }
 
-void _failure_skips_later_children_and_keeps_context()
+void failure_skips_later_children_and_keeps_context()
 {
   Order early;
   check(_place_order(0, early).done());
@@ -132,6 +132,6 @@ void _failure_skips_later_children_and_keeps_context()
 
 int main()
 {
-  _composes_sibling_and_nested_chains();
-  _failure_skips_later_children_and_keeps_context();
+  composes_sibling_and_nested_chains();
+  failure_skips_later_children_and_keeps_context();
 }

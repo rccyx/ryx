@@ -28,7 +28,7 @@ template <class Plan> auto _frames(Plan plan, std::size_t count)
   return framed;
 }
 
-void _unbounded_owned_context_keeps_order()
+void unbounded_owned_context_keeps_order()
 {
   auto plan = _frames(ryx::run<"Failed">([]() -> std::expected<int, int> {
                         return std::unexpected(42);
@@ -75,7 +75,7 @@ StartedCoroutine _await_nested(ManualEvent& event,
   observed = std::move(std::get<ryx::Failure<"Failed", int>>(outcome.error()).ctx);
 }
 
-void _nested_context_crosses_contextless_chains()
+void nested_context_crosses_contextless_chains()
 {
   ManualEvent event;
   std::vector<std::string> observed;
@@ -89,7 +89,7 @@ void _nested_context_crosses_contextless_chains()
   }
 }
 
-void _context_from_successful_child_does_not_leak()
+void context_from_successful_child_does_not_leak()
 {
   const ryx::Result outcome =
       ryx::run<"Parent">([] { return std::expected<void, int>{}; })
@@ -108,7 +108,7 @@ void _context_from_successful_child_does_not_leak()
   check(fault.ctx == std::vector<std::string>{"parent", "suffix"});
 }
 
-void _context_owns_text_after_the_source_changes()
+void context_owns_text_after_the_source_changes()
 {
   std::string text = "original";
   auto plan =
@@ -126,7 +126,7 @@ void _context_owns_text_after_the_source_changes()
   check(failure.ctx == std::vector<std::string>{"original"});
 }
 
-void _empty_context_is_preserved_during_promotion()
+void empty_context_is_preserved_during_promotion()
 {
   std::string text = "second";
   auto plan = ryx::run<"Failed">(
@@ -155,7 +155,7 @@ StartedCoroutine _contextless_root_enters_contextful_child(ManualEvent& event)
   check(failure.ctx == std::vector<std::string>{"child"});
 }
 
-void _async_child_has_own_context()
+void async_child_has_own_context()
 {
   ManualEvent event;
   const auto run = _contextless_root_enters_contextful_child(event);
@@ -168,10 +168,10 @@ void _async_child_has_own_context()
 
 int main()
 {
-  _context_owns_text_after_the_source_changes();
-  _empty_context_is_preserved_during_promotion();
-  _async_child_has_own_context();
-  _unbounded_owned_context_keeps_order();
-  _nested_context_crosses_contextless_chains();
-  _context_from_successful_child_does_not_leak();
+  context_owns_text_after_the_source_changes();
+  empty_context_is_preserved_during_promotion();
+  async_child_has_own_context();
+  unbounded_owned_context_keeps_order();
+  nested_context_crosses_contextless_chains();
+  context_from_successful_child_does_not_leak();
 }

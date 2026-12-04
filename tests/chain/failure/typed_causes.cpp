@@ -50,7 +50,7 @@ auto _open_database(ServiceError error)
       .ctx("opening the database");
 }
 
-void _preserves_five_typed_causes_through_nested_steps()
+void preserves_five_typed_causes_through_nested_steps()
 {
   auto network = std::make_unique<NetworkError>(
       NetworkError{.code = std::errc::connection_refused,
@@ -104,5 +104,5 @@ void _preserves_five_typed_causes_through_nested_steps()
 
 int main()
 {
-  _preserves_five_typed_causes_through_nested_steps();
+  preserves_five_typed_causes_through_nested_steps();
 }

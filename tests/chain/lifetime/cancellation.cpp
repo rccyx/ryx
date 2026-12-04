@@ -13,7 +13,7 @@
 
 namespace {
 
-void _cancels_between_async_boundaries()
+void cancels_between_async_boundaries()
 {
   ManualEvent first{};
   ManualEvent second{};
@@ -60,7 +60,7 @@ ryx::task<void> _read_after_signal(ManualEvent& event,
   co_return;
 }
 
-void _destroying_suspended_terminal_releases_values_and_unregisters_waiter()
+void destroying_suspended_terminal_releases_values_and_unregisters_waiter()
 {
   ManualEvent event;
   std::weak_ptr<int> retained;
@@ -90,6 +90,6 @@ void _destroying_suspended_terminal_releases_values_and_unregisters_waiter()
 
 int main()
 {
-  _cancels_between_async_boundaries();
-  _destroying_suspended_terminal_releases_values_and_unregisters_waiter();
+  cancels_between_async_boundaries();
+  destroying_suspended_terminal_releases_values_and_unregisters_waiter();
 }

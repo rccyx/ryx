@@ -61,7 +61,7 @@ void _check_failure(const Outcome& outcome, int cause)
   check(check_alternative<Fault>(outcome.error()).cause == cause);
 }
 
-void _stops_at_first_failed_segment(Checkpoint stop)
+void stops_at_first_failed_segment(Checkpoint stop)
 {
   Execution execution{.stop = stop, .first = {}, .second = {}};
   using Outcome = decltype(_chain(execution))::Outcome;
@@ -103,8 +103,8 @@ void _stops_at_first_failed_segment(Checkpoint stop)
 
 int main()
 {
-  _stops_at_first_failed_segment(Checkpoint::prefix);
-  _stops_at_first_failed_segment(Checkpoint::middle);
-  _stops_at_first_failed_segment(Checkpoint::suffix);
-  _stops_at_first_failed_segment(Checkpoint::complete);
+  stops_at_first_failed_segment(Checkpoint::prefix);
+  stops_at_first_failed_segment(Checkpoint::middle);
+  stops_at_first_failed_segment(Checkpoint::suffix);
+  stops_at_first_failed_segment(Checkpoint::complete);
 }

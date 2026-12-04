@@ -12,7 +12,7 @@
 
 namespace {
 
-void _async_error_arm_keeps_sync_success_lazy()
+void async_error_arm_keeps_sync_success_lazy()
 {
   std::string_view publication;
   auto pending =
@@ -39,7 +39,7 @@ void _async_error_arm_keeps_sync_success_lazy()
   check(publication == "published");
 }
 
-void _discarded_chain_does_not_execute()
+void discarded_chain_does_not_execute()
 {
   bool started = false;
   {
@@ -61,6 +61,6 @@ void _discarded_chain_does_not_execute()
 
 int main()
 {
-  _async_error_arm_keeps_sync_success_lazy();
-  _discarded_chain_does_not_execute();
+  async_error_arm_keeps_sync_success_lazy();
+  discarded_chain_does_not_execute();
 }

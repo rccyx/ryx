@@ -11,7 +11,7 @@
 
 namespace {
 
-void _matches_while_borrowed_storage_is_alive()
+void matches_while_borrowed_storage_is_alive()
 {
   auto report = [](auto&) {
     return std::size_t{0};
@@ -40,5 +40,5 @@ void _matches_while_borrowed_storage_is_alive()
 
 int main()
 {
-  _matches_while_borrowed_storage_is_alive();
+  matches_while_borrowed_storage_is_alive();
 }

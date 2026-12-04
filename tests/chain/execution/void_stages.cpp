@@ -20,7 +20,7 @@ using ryx::err;
 using ryx::ok;
 using ryx::Result;
 
-void _void_stage_passes_no_argument_and_failure_stops_chain()
+void void_stage_passes_no_argument_and_failure_stops_chain()
 {
   using Failure = ryx::Failure<"NullFailed", std::unique_ptr<int>>;
   auto plan =
@@ -43,7 +43,7 @@ ryx::task<Result<void, Code>> _ready()
   co_return ok();
 }
 
-StartedCoroutine _async_void()
+StartedCoroutine resumes_sync_stage_without_a_void_argument()
 {
   auto pending = ryx::run<"ReadyFailed">(_ready).next<"ReadFailed">(
       []() -> std::expected<int, Code> { return 42; });
@@ -65,7 +65,7 @@ ryx::task<std::expected<void, FetchError>> _offline()
   co_return std::unexpected(FetchError::unavailable);
 }
 
-StartedCoroutine _awaits_async_void_failure()
+StartedCoroutine awaits_async_void_failure()
 {
   const auto outcome = co_await ryx::run<"Offline">(_offline).ctx("fetching");
   check(!outcome);
@@ -75,7 +75,7 @@ StartedCoroutine _awaits_async_void_failure()
   check(error.ctx == std::vector<std::string>{"fetching"});
 }
 
-StartedCoroutine _matches_async_void_success()
+StartedCoroutine matches_async_void_success()
 {
   const auto stage = []() -> ryx::task<std::expected<void, bool>> {
     co_return std::expected<void, bool>{};
@@ -86,7 +86,7 @@ StartedCoroutine _matches_async_void_success()
   check(matched);
 }
 
-StartedCoroutine _matches_move_only_terminal_output()
+StartedCoroutine matches_move_only_terminal_output()
 {
   auto value = std::make_unique<int>(42);
   const auto outcome = co_await ryx::run<"ReadyFailed">(_ready).match(
@@ -106,9 +106,9 @@ StartedCoroutine _matches_move_only_terminal_output()
 
 int main()
 {
-  _void_stage_passes_no_argument_and_failure_stops_chain();
-  check(_async_void().done());
-  check(_awaits_async_void_failure().done());
-  check(_matches_async_void_success().done());
-  check(_matches_move_only_terminal_output().done());
+  void_stage_passes_no_argument_and_failure_stops_chain();
+  check(resumes_sync_stage_without_a_void_argument().done());
+  check(awaits_async_void_failure().done());
+  check(matches_async_void_success().done());
+  check(matches_move_only_terminal_output().done());
 }

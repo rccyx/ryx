@@ -52,7 +52,7 @@ void _check_expected_payload(const T& payload, Verify verify)
   check(outcome && *outcome);
 }
 
-void _preserves_expected_payloads()
+void preserves_expected_payloads()
 {
   _check_expected_payload(false, [](bool value) { return !value; });
   _check_expected_payload(0, [](int value) { return value == 0; });
@@ -68,9 +68,7 @@ void _preserves_expected_payloads()
                           [](const int* value) { return value == nullptr; });
 }
 
-} // namespace
-
-int main()
+void forwards_payloads_without_interpreting_their_values()
 {
   _check_payload(0, [](int value) { return value == 0; });
   _check_payload(false, [](bool value) { return !value; });
@@ -82,5 +80,12 @@ int main()
   _check_payload(std::nan(""), [](double value) { return std::isnan(value); });
   _check_payload(std::make_unique<int>(42),
                  [](const auto& value) { return *value == 42; });
-  _preserves_expected_payloads();
+}
+
+} // namespace
+
+int main()
+{
+  forwards_payloads_without_interpreting_their_values();
+  preserves_expected_payloads();
 }

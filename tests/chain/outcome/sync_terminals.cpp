@@ -49,7 +49,7 @@ auto _config(std::string_view text)
           [](std::unique_ptr<std::string>& buffer) { return _parse(*buffer); });
 }
 
-void _converts_to_tagged_result()
+void converts_to_tagged_result()
 {
   using Outcome =
       ryx::Result<int, std::variant<ryx::Failure<"ReadFailed", ReadError>,
@@ -73,7 +73,7 @@ void _converts_to_tagged_result()
             .cause == std::errc::invalid_argument);
 }
 
-void _promotes_nested_tags_and_context()
+void promotes_nested_tags_and_context()
 {
   auto plan =
       ryx::run<"ReadFailed">([] { return _read("wrong"); })
@@ -116,7 +116,7 @@ auto _choice_chain(std::string_view text)
       });
 }
 
-void _preserves_nested_success_and_failure_variants()
+void preserves_nested_success_and_failure_variants()
 {
   using ReadFailure = ryx::Failure<"ReadFailed", ReadError>;
   using ChoiceFailure = ryx::Failure<"ChoiceFailed", std::errc>;
@@ -140,7 +140,7 @@ void _preserves_nested_success_and_failure_variants()
 
 int main()
 {
-  _converts_to_tagged_result();
-  _promotes_nested_tags_and_context();
-  _preserves_nested_success_and_failure_variants();
+  converts_to_tagged_result();
+  promotes_nested_tags_and_context();
+  preserves_nested_success_and_failure_variants();
 }

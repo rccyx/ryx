@@ -11,7 +11,7 @@
 
 namespace {
 
-void _runs_lazily_and_skips_after_void_failure()
+void runs_lazily_and_skips_after_void_failure()
 {
   std::string output;
   auto plan = ryx::run<"WriteFailed">([&]() -> std::expected<void, std::errc> {
@@ -51,7 +51,7 @@ StartedCoroutine _skip_publication_after_failed_fetch(ManualEvent& event,
         std::errc::io_error);
 }
 
-void _async_failure_skips_later_stages()
+void async_failure_skips_later_stages()
 {
   ManualEvent event;
   std::string output;
@@ -67,6 +67,6 @@ void _async_failure_skips_later_stages()
 
 int main()
 {
-  _runs_lazily_and_skips_after_void_failure();
-  _async_failure_skips_later_stages();
+  runs_lazily_and_skips_after_void_failure();
+  async_failure_skips_later_stages();
 }

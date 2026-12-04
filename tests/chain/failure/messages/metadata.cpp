@@ -29,7 +29,7 @@ concept HasAndThen = requires(T&& plan) {
       [](int x) { return std::expected<int, int>{x}; });
 };
 
-void _described_failure_keeps_layout_and_context()
+void described_failure_keeps_layout_and_context()
 {
   const auto read = [] {
     return std::expected<int, int>{42};
@@ -61,5 +61,5 @@ void _described_failure_keeps_layout_and_context()
 
 int main()
 {
-  _described_failure_keeps_layout_and_context();
+  described_failure_keeps_layout_and_context();
 }
