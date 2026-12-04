@@ -31,3 +31,13 @@ expect_rejections(callback_signatures.cpp "ryx error handler must accept its tag
 expect_rejections(stage_messages.cpp "ryx msg already set for stage" DUPLICATE_MSG)
 expect_rejections(stage_messages.cpp "ryx msg must not be empty" EMPTY_MSG)
 expect_rejections(stage_messages.cpp "ryx msg requires a tagged stage" NESTED_MSG)
+expect_rejections(result_monadic.cpp "ryx and_then requires the same error type"
+  AND_THEN_ERROR)
+expect_rejections(result_monadic.cpp "ryx or_else requires the same value type"
+  OR_ELSE_VALUE)
+expect_rejections(result_monadic.cpp "ryx and_then requires a Result or std::expected"
+  AND_THEN_RAW)
+expect_rejections(result_monadic.cpp "ryx or_else requires a Result or std::expected"
+  OR_ELSE_RAW)
+expect_rejections(result_monadic.cpp "ryx transform requires an object or void value"
+  TRANSFORM_REFERENCE)
