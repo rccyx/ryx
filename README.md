@@ -1,35 +1,77 @@
-<div align="center">
+# ryx
 
-# **_Ryx_**
+A header-only error-handling library for C++23 built on `std::expected`. If you know Rust, `next` is propagation `?`, `ctx` works like `anyhow` context, and `match` gives you **exhaustive** matching that can return **any type** without exceptions, RTTI, or manual boilerplate enums/classes.
 
-**Compile-time error pipelines for C++23. Tagged failures, exhaustive match, `std::expected` and coroutines in one flat state machine.**
+It's built directly on `std::expected` (I'll explain below my issues with it), so your existing functions can keep returning standard `expected<T, E>`, so you keep using `.transform()`, `.and_then()`, `.or_else()`, `.transform_error()`, `.value()`, etc anywhere in the codebase:
 
-<br/>
+```cpp
+// The first stage returns std::expected<std::string, DbError>. The second receives the email string.
+return ryx::run<"UserLookupFailed">([] {
+  return find_user(42).transform([](const User& user) {
+    return user.email;
+  });
+})
+.next<"EmailFailed">(send_email);
+```
 
-<p align="center">
-  <a href="https://github.com/rccyx/ryx/actions/workflows/ci.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/rccyx/ryx/ci.yml?branch=main&style=for-the-badge&color=black&labelColor=111111&logo=githubactions&logoColor=white" alt="CI Status"/>
-  </a>
-  <a href="#install">
-    <img src="https://img.shields.io/badge/C%2B%2B-23-black?logo=cplusplus&logoColor=white&style=for-the-badge&labelColor=111111" alt="C++23"/>
-  </a>
-  <a href="https://github.com/rccyx/ryx">
-    <img src="https://img.shields.io/github/repo-size/rccyx/ryx?style=for-the-badge&color=black&labelColor=111111&logo=github&logoColor=white" alt="Size"/>
-  </a>
-  <a href="https://github.com/rccyx/ryx/blob/main/LICENSE">
-    <img src="https://img.shields.io/badge/License-Apache--2.0-black?style=for-the-badge&labelColor=111111" alt="License: Apache-2.0"/>
-  </a>
-</p>
+When you plug those functions into a workflow, `ryx` chains steps with different error types into one lazy pipeline with distinct error types.
 
-</div>
+The first failure short-circuits everything after it and arrives tagged (i.e: `<"NetworkFailedDatabaseRead">`) with the exact step that produced it. 
+
+It builds the combined error union automatically at compile time and forces you to **handle every single failure** tag when you consume the chain.
+
+Tags are unique ad-hoc error types created on demand, so you **never have to write boilerplate enums/classes or throw exceptions.** Each tag is unique, so each error is unique, regardless of nesting.
+
+For example:
+
+```cpp
+// existing functions using plain std::expected (each keeps its own error type)
+std::expected<ValidOrder, ValidationError> validate_order(const OrderReq& req);
+std::expected<Token, AuthError>          verify_oauth(std::string_view header);
+ryx::task<std::expected<User, DbError>>  load_user(const Token& token);
+std::expected<Receipt, OrderError>       execute_order(const User& user, const OrderReq& req);
+
+auto authenticate(std::string_view header) {
+    return ryx::run<"OAuthInvalid">([header] { return verify_oauth(header); })
+        .msg<"OAuth token rejected">() // this message is for the user
+        .next<"UserLoadFailed">(load_user) // receives Token, auto-promotes chain to async
+        .ctx("authenticating user"); // this is for devs (accepts anything, not just text)
+}
+
+ryx::task<int> handle_order(OrderReq req) {
+    // lazy pipeline: nothing runs until co_await
+    auto pipeline = ryx::run<"InvalidOrder">([&req] { return validate_order(req); })
+        .next([](const ValidOrder& order) { return authenticate(order.auth_header); }) // you can nest chains
+        .next<"ExecuteFailed">([&req](const User& user) { return execute_order(user, req); })
+        .ctx("placing order");
+
+    // exhaustive match across parent and nested chains, adding a step later fails the build until handled
+    co_return co_await std::move(pipeline).match(
+        [](const Receipt&) { return 200; },
+        ryx::on<"InvalidOrder">([](const auto&) { return 400; }),
+        ryx::on<"OAuthInvalid">([](const auto&) { return 401; }),
+        ryx::on<"UserLoadFailed">([](const auto&) { return 503; }),
+        ryx::on<"ExecuteFailed">([](const auto& err) {
+            // err.cause is OrderError, err.msg() is compile-time, err.ctx has {"placing order", ...}
+            return err.cause == OrderError::insufficient_funds ? 402 : 422;
+        })
+    );
+}
+```
+
+Every chain **preserves the full causal trace regardless of nesting depth**, complete with **context breadcrumbs.**
+
+**Matching** is checked at **compile time:** a missing arm, misspelled tag, or duplicates fails the build. Sync functions and coroutines compose in the same chain seamlessly, meaning **sync upgrades on async auto if any link in the chain is async.**
+
+Extremely, and I mean extremely bare metal perf (single digit nanoseconds).
+
+Almost no overhead: a full trading workflow (decode a binary quote, validate it, update the order book, and run a risk check) executes in `24.04 ns` per event (`41.59 million` events per second on a single thread), adding just **`1.81 ns` of overhead over hand-written `std::expected`.**
+
+I'll break down below how this perf is achieved, going more into how the library works under the hood.
 
 ## Overview
 
-Ryx is error handling for C++23, built on `std::expected`. If you know Rust, `.next()` is `?`, `.ctx()` is `anyhow`'s `context` and `.match()` is an exhaustive `match` (it's better here, you can return anything), all in one chain. Steps with different error types chain together, the first failure short-circuits everything after it, and each failure arrives tagged with the step that produced it, its original cause and the context you attached. The match is exhaustive and checked by the compiler: a missing arm, a misspelled tag and a duplicated tag are all compile errors. Sync functions and coroutines mix in the same chain.
-
-It's built to be fast. Really fast. A full trading workflow (decode a binary quote, validate it, update the order book, make a risk-checked decision) runs in 24.04 ns per event with ryx, 1.81 ns over hand-written `std::expected` code on an upper mid range Intel i7. That's 41.59 million events per second on one thread, with zero heap allocations.
-
-Here's how it looks like in practice.
+In practice, a client startup workflow looks like this:
 
 ```cpp
 #include <ryx/ryx.hpp>
