@@ -1,26 +1,34 @@
 # ryx benchmarks
 
-ryx is a header-only C++23 library for composing fallible operations with compile-time failure tags and automatic error propagation. The benchmarks compare ryx with manual `std::expected` checks in two workloads: trading and payment processing.
+ryx is a header-only C++23 library for composing fallible operations with compile-time failure tags and automatic error propagation. The benchmarks compare ryx with manual `std::expected` checks in trading, payment processing, context and coroutine storage workloads.
 
 ## TL;DR
 
-On an Intel Core i7-1255U with GCC 16.1.0, the successful four-stage workflows produce the following results using `.match()`:
+The following reference run was supplied by the maintainer on an Intel Core
+i7-1255U with GCC 16.1.0, C++23, `-O3 -DNDEBUG -fno-exceptions -fno-rtti`,
+without LTO. It uses the earlier five-batch reporting format with 500,000
+operations per batch. The revised harness below adds mixed outcomes, paired
+deltas, context and coroutine storage tracks.
 
-| Workload | Manual | ryx | Additional time |
-| --- | ---: | ---: | ---: |
-| Trading | 22.23 ns | 24.04 ns | **1.81 ns** |
-| Synchronous payment | 26.80 ns | 33.40 ns | **6.61 ns** |
-| Asynchronous payment | 54.42 ns | 57.07 ns | **2.65 ns** |
+| Successful workload | Manual | Native monadic | Manual tagged | ryx match | ryx result |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Trading | 21.68 ns | 21.99 ns | 24.76 ns | 25.04 ns | 27.10 ns |
+| Synchronous payment | 27.36 ns | 32.72 ns | 27.19 ns | 30.50 ns | 31.58 ns |
+| Asynchronous payment | 56.55 ns | 60.25 ns | 57.57 ns | 62.93 ns | 58.04 ns |
 
-**Should I use ryx?** Yes. The benchmarks measure the cost of automatic error propagation and exhaustive, typed failure handling in nanoseconds. Across all fast scenarios, the largest positive delta is 9.13 ns with `.match()` and 13.41 ns with `ryx::Result`.
+The trading match path adds 3.36 ns over manual checks and 0.28 ns over
+the manual tagged implementation in this run. Both synchronous workloads
+record zero heap allocations. Async payment allocation counts match manual
+composition, with larger requested coroutine frames.
 
-**Can I use it for low-latency trading?** The trading benchmark processes 41.59 million accepted in-memory market events per second on one thread, with a p99 of 33 ns and zero heap allocations. The manual implementation processes 44.98 million events per second with a p99 of 30 ns.
+The workloads are single-threaded, in-memory synthetic workloads. The
+accepted trading match path processes roughly 40 million events per second.
+This does not measure an exchange connection or a complete trading system.
+A few nanoseconds per pipeline also do not imply a proportional slowdown
+in an application that spends milliseconds waiting for I/O.
 
-**Will my 500 ms request become 625 ms?** No. A percentage measured against a 27 ns workflow does not apply to a 500 ms request. If a runner adds 7 ns to that request, it takes 500.000007 ms, approximately 0.0000014% longer. The simulated payment benchmark confirms that all three implementations complete in approximately 500 ms when authorization waits 500 ms.
-
-**Does ryx allocate?** None of the synchronous trading or payment scenarios allocate on the heap. The asynchronous payment benchmarks make the same number of allocations as manual coroutine composition, although their coroutine frames request more bytes.
-
-**Should I use `.match()` or `ryx::Result`?** Use `.match()` when handling the outcome immediately. Use `ryx::Result` when the caller needs to retain or inspect the typed outcome. Both are measured below.
+Use `.match()` for immediate exhaustive handling and `ryx::Result` when
+the caller needs the typed outcome. Measure both on your own target.
 
 ## What is measured?
 
@@ -31,10 +39,12 @@ Every comparison uses the same domain operations, input data and return type.
 | Manual | Check each `std::expected` and return early on failure. |
 | ryx match | Execute a tagged runner using exhaustive match handlers. |
 | ryx result | Materialize a typed result and inspect its value or failure variant. |
+| Native monadic | Compose with C++23 `std::expected::and_then` (and explicit coroutine awaits where required). |
+| Manual tagged | Handwrite early-return checks with the same tagged failure variant as ryx. |
 
 The measured work includes construction, execution, outcome handling and destruction. The runners use compile-time tags without optional messages or diagnostic context.
 
-Absolute deltas in the tables are relative to manual C++.
+The revised timing tables report paired absolute differences against both manual checks and manual tagged checks.
 
 ## Trading
 
@@ -150,7 +160,7 @@ Outcome materialized(Request request)
 
 Both ryx implementations execute the same runner. A failure skips the remaining stages and retains the stage tag and original cause.
 
-The terminal handlers return the original cause so all three implementations expose the same `Outcome`.
+The terminal handlers return the original cause so all five implementations expose the same `Outcome`. Tag construction is exercised internally, but tags are not retained at the external boundary.
 
 ### Scenarios
 
@@ -160,55 +170,33 @@ The terminal handlers return the original cause so all three implementations exp
 | No signal | Ask above 125 ticks. Update the book without producing an order. |
 | Malformed packet | Receive 23 bytes instead of 24. Stop at decoding. |
 | Risk rejected | Update the book, then reject the order against the quantity limit. |
+| Mixed feed | Deterministic pseudorandom feed: approximately 70% accepted, 20% no signal, 9% risk rejection and 1% invalid instrument. |
 
 The input feed is generated before timing. Each sample starts with an empty book and retains its state between events. The benchmark checks the final book state and a checksum of the returned outcomes.
 
 ### Trading results
 
-Time per event in nanoseconds, median of five batches of 500,000 events.
+Maintainer reference run (ns/event, median of five 500,000-event batches):
 
-| Scenario | Manual | ryx match | Delta | ryx result | Delta |
+| Scenario | Manual | ryx match | ryx result | Native monadic | Manual tagged |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Order accepted | 22.23 | 24.04 | +1.81 | 24.52 | +2.29 |
-| No signal | 19.16 | 19.24 | +0.08 | 19.61 | +0.45 |
-| Malformed packet | 6.08 | 7.21 | +1.13 | 7.74 | +1.66 |
-| Risk rejected | 28.09 | 26.74 | -1.35 | 33.96 | +5.87 |
+| Order accepted | 21.68 | 25.04 | 27.10 | 21.99 | 24.76 |
+| No signal | 21.93 | 23.12 | 23.16 | 21.46 | 22.56 |
+| Malformed packet | 5.88 | 7.17 | 7.30 | 5.89 | 7.28 |
+| Risk rejected | 18.63 | 20.71 | 20.11 | 18.69 | 19.92 |
 
-Throughput, in events per second:
-
-| Scenario | Manual | ryx match | ryx result |
-| --- | ---: | ---: | ---: |
-| Order accepted | 44,978,797 | 41,593,403 | 40,785,875 |
-| No signal | 52,204,431 | 51,979,261 | 50,999,628 |
-| Malformed packet | 164,416,193 | 138,646,104 | 129,216,295 |
-| Risk rejected | 35,603,095 | 37,402,339 | 29,450,452 |
-
-Throughput equals one billion divided by the average nanoseconds per event. These are single-threaded, in-memory market events; no orders are sent to an exchange.
+All paths recorded zero heap allocations. The mixed feed was added after
+this run; run the revised benchmark to obtain its timings.
 
 #### Individual-event latency
 
-The benchmark separately measures every event with two clock reads and sorts the durations.
-
-p50, p99 and p99.9 are the times within which at least 50%, 99% and 99.9% of events finish. Max is the slowest observed event.
-
-| Scenario | Implementation | p50 (ns) | p99 (ns) | p99.9 (ns) | Max (ns) |
-| --- | --- | ---: | ---: | ---: | ---: |
-| Order accepted | Manual | 23 | 30 | 110 | 24,382 |
-| | ryx match | 26 | 33 | 123 | 24,307 |
-| | ryx result | 26 | 32 | 123 | 25,834 |
-| No signal | Manual | 35 | 48 | 50 | 14,790 |
-| | ryx match | 23 | 31 | 110 | 27,066 |
-| | ryx result | 24 | 30 | 111 | 26,182 |
-| Malformed packet | Manual | 12 | 16 | 26 | 20,381 |
-| | ryx match | 14 | 33 | 52 | 43,181 |
-| | ryx result | 13 | 19 | 31 | 22,186 |
-| Risk rejected | Manual | 25 | 32 | 104 | 22,626 |
-| | ryx match | 27 | 35 | 127 | 47,229 |
-| | ryx result | 25 | 34 | 97 | 29,573 |
-
-For accepted orders, at least 495,000 of the 500,000 measured events finish within 33 ns with ryx match. Individual-event timings include clock reads and system interruptions.
-
-**Allocations:** all three implementations recorded zero heap allocations and zero requested heap bytes in every trading scenario.
+Use the separate `--tails` pass for p50, p99, p99.9 and maximum observed
+latency. The old run reported accepted-event p99 values of 30 ns for
+manual checks, 46 ns for ryx match, 42 ns for ryx result, 41 ns for native
+monadic and 55 ns for manual tagged. These include clock reads and
+scheduler interruptions. The revised harness reports an adjacent-clock-read
+baseline alongside them. Do not subtract one percentile from another or
+treat a single observed maximum as a hardware latency guarantee.
 
 ## Payments
 
@@ -351,41 +339,32 @@ Each scenario cycles through four different orders.
 
 ### Payment results
 
-Time per order in nanoseconds, median of five batches of 500,000 orders.
+Maintainer reference run (ns/order, median of five 500,000-order batches):
 
-**Synchronous**
-
-| Scenario | Manual | ryx match | Delta | ryx result | Delta |
+| Scenario | Manual | ryx match | ryx result | Native monadic | Manual tagged |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Success | 26.80 | 33.40 | +6.61 | 34.50 | +7.70 |
-| Parse failure | 8.22 | 17.35 | +9.13 | 17.91 | +9.69 |
-| Credit rejected | 26.58 | 35.43 | +8.85 | 35.39 | +8.80 |
-
-**Asynchronous**
-
-| Scenario | Manual | ryx match | Delta | ryx result | Delta |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Success | 54.42 | 57.07 | +2.65 | 57.80 | +3.38 |
-| Parse failure | 33.76 | 34.70 | +0.94 | 39.49 | +5.73 |
-| Credit rejected | 51.45 | 60.26 | +8.82 | 64.85 | +13.41 |
-
-#### Allocations
+| Sync success | 27.36 | 30.50 | 31.58 | 32.72 | 27.19 |
+| Sync parse failure | 8.52 | 14.68 | 14.18 | 13.60 | 12.63 |
+| Sync credit rejected | 27.67 | 31.09 | 30.89 | 32.77 | 27.48 |
+| Async success | 56.55 | 62.93 | 58.04 | 60.25 | 57.57 |
+| Async parse failure | 33.44 | 33.32 | 35.74 | 38.76 | 33.87 |
+| Async credit rejected | 56.19 | 61.60 | 59.66 | 60.82 | 58.00 |
 
 All synchronous payment paths recorded zero heap allocations.
 
 Asynchronous allocations per order (calls / requested bytes):
 
-| Scenario | Manual | ryx match | ryx result |
-| --- | ---: | ---: | ---: |
-| Success | 3 / 280 B | 3 / 456 B | 3 / 640 B |
-| Parse failure | 2 / 216 B | 2 / 392 B | 2 / 576 B |
-| Credit rejected | 3 / 280 B | 3 / 456 B | 3 / 640 B |
+| Scenario | Manual | ryx match | ryx result | Native monadic | Manual tagged |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Success | 3 / 264 B | 3 / 352 B | 3 / 416 B | 3 / 264 B | 3 / 280 B |
+| Parse failure | 2 / 208 B | 2 / 296 B | 2 / 360 B | 2 / 208 B | 2 / 224 B |
+| Credit rejected | 3 / 264 B | 3 / 352 B | 3 / 416 B | 3 / 264 B | 3 / 280 B |
 
-The successful and credit-rejected paths allocate the driver, workflow and authorization coroutines. Parse failure skips authorization, leaving two allocations.
-
-Compared with manual composition, ryx match requests 176 additional bytes and ryx result 360 additional bytes per order. The allocation count stays the same.
-
-Requested bytes are cumulative allocation sizes, rather than peak memory.
+The parse-failure paths skip the authorization allocation. In these
+measurements match requests 88 additional bytes per order over manual
+composition; materialization requests 152. Requested bytes are cumulative
+allocation sizes, not peak memory. The immediate async workload does not
+perform external suspension; see the async storage track for that.
 
 ## Simulated payment latency
 
@@ -419,12 +398,12 @@ The benchmark processes the same $95 payment with six delays. Times below are in
 
 | Wait (ms) | Manual (ms) | ryx match (ms) | Delta (ms) | ryx result (ms) | Delta (ms) |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0 | 0.000132 | 0.000135 | +0.000003 | 0.000172 | +0.000040 |
-| 10 | 10.082479 | 10.137111 | +0.054632 | 10.163637 | +0.081158 |
-| 100 | 100.212927 | 100.105768 | -0.107159 | 100.129599 | -0.083328 |
-| 300 | 300.131263 | 300.198490 | +0.067227 | 300.103390 | -0.027873 |
-| 500 | 500.083601 | 500.075225 | -0.008376 | 500.100301 | +0.016700 |
-| 1,000 | 1000.178457 | 1000.071741 | -0.106716 | 1000.183667 | +0.005210 |
+| 0 | 0.000156 | 0.000168 | +0.000012 | 0.000178 | +0.000022 |
+| 10 | 10.067715 | 10.127888 | +0.060173 | 10.121403 | +0.053688 |
+| 100 | 100.122428 | 100.126588 | +0.004160 | 100.148232 | +0.025804 |
+| 300 | 300.119370 | 300.124048 | +0.004678 | 300.115172 | -0.004198 |
+| 500 | 500.127358 | 500.205762 | +0.078404 | 500.127980 | +0.000622 |
+| 1,000 | 1000.274082 | 1000.196167 | -0.077915 | 1000.208853 | -0.065229 |
 
 The 500 ms and 1,000 ms requests complete in approximately the same time across all implementations.
 
@@ -432,49 +411,56 @@ The observed deltas include timer and wake-up variability, which is much larger 
 
 ## Run
 
-From the repository root:
+The standalone runner requires Python 3 and a C++23 compiler. It builds
+separate timing and allocation binaries from the existing sources, without
+LTO. From the repository root:
 
 ```sh
-just bench
+python3 benchmarks/run.py
+python3 benchmarks/run.py trading --tails
+python3 benchmarks/run.py payments
+python3 benchmarks/run.py context
+python3 benchmarks/run.py async
+python3 benchmarks/run.py delayed
 ```
 
-| Command | Workload |
-| --- | --- |
-| `just bench-trading` | Trading |
-| `just bench-payments` | Fast and delayed payments |
-| `just bench-payments-fast` | Synchronous and asynchronous payments |
-| `just bench-delays` | Simulated authorization delays |
-| `just bench 1000000` | All benchmarks with one million events or orders per fast sample |
-
-The benchmark requires a C++23 compiler and has no external benchmark dependencies.
-
-Select the compiler:
+All fast tracks run by default. Delayed payments are opt-in because sleep
+and wake-up jitter do not help identify nanosecond-scale overhead.
 
 ```sh
-CXX=g++ just bench
+CXX=g++ python3 benchmarks/run.py --iterations 1000000 --cpu 2
+python3 benchmarks/run.py context --against ../ryx-before --repeats 3
+python3 benchmarks/run.py async --against ../ryx-before --repeats 3
 ```
 
-Save the output:
+Choose an available logical CPU. For a hybrid Intel CPU, use the same
+physical core type across comparisons. The comparison option builds identical
+benchmark sources against the previous typed-context headers and the current
+headers. Repeated comparisons alternate version order and report every run.
 
-```sh
-just bench | tee benchmarks/results.txt
+To wire the existing justfile's `bench` recipe to all fast tracks:
+
+```just
+bench iterations="500000":
+    python3 benchmarks/run.py all --iterations {{iterations}}
 ```
 
 ## Measurement
 
-```text
-CPU: Intel Core i7-1255U
-Compiler: GCC 16.1.0
-Flags: -std=c++23 -O3 -DNDEBUG -fno-exceptions -fno-rtti
-```
-
-- Fast timing: warm-up, then five batches of 500,000 operations per implementation and scenario. Divide each elapsed batch time by its operation count and report the median of the five averages.
-- Individual latency: separate per-event timing pass using `std::chrono::steady_clock`.
-- Allocation counting: separate executables intercept C++ allocation calls. Trading measures the full feed; payments measure the four orders in each scenario.
-- Delayed payments: median of three complete requests for each configured delay.
-- Domain functions and workflows compile in separate translation units without LTO. The timed loops consume the outcomes in a checksum and verify the results. Implementation order rotates between rounds.
-
-Absolute differences use unrounded timings. The benchmark also prints relative percentages, calculated as `delta_ns / manual_ns * 100`. They describe each measured workload.
+- Fast timing: warm up every implementation, then five rotating batches.
+  The primary figure is the median batch average, measured in ns/operation.
+- Paired deltas: median of per-round differences against manual or manual
+  tagged composition. They need not equal differences of the displayed medians.
+- Min/max batch: observed range of average timings, not confidence intervals.
+  Mops/s is one thousand divided by median ns/operation.
+- Individual-event latency: separate clock-instrumented pass, including a
+  clock-only reference. Do not use this pass to infer isolated library cost.
+- Allocation counting: separate instrumented executables. All fast workloads
+  measure requested C++ allocation bytes and count; allocation timing is
+  excluded from the reported speed.
+- Domain functions and workflows compile separately without LTO. The timed
+  loops consume their outcomes, check checksums and verify state. All
+  implementations use the same input data.
 
 ## Files
 
@@ -488,6 +474,11 @@ Absolute differences use unrounded timings. The benchmark also prints relative p
 | [payments/main.cpp](payments/main.cpp) | Fast payment measurements |
 | [payments/delayed.cpp](payments/delayed.cpp) | Simulated latency measurements |
 | [allocations.cpp](allocations.cpp) | Allocation counting |
+| [context.cpp](context.cpp) | Context construction, success/failure propagation and allocation counts |
+| [async_storage.cpp](async_storage.cpp) | Coroutine payloads, real suspension and requested heap bytes |
+| [timing.hpp](timing.hpp) | Paired batch measurements |
+| [run.py](run.py) | Build and run benchmark tracks |
+| [audit.py](audit.py) | Compare versions and inspect compiler output |
 
 ## Bottleneck audit
 
@@ -504,3 +495,68 @@ Allocation counting runs in separate executables. The report gives additional ca
 With `--against`, both versions compile against the current benchmark source using the same flags. The audit alternates execution order and reports changes in incremental overhead. Non-overlapping observed timing ranges are a screening signal, not a statistical guarantee.
 
 The audit requires Python 3.10+, a C++23 GCC-compatible compiler with `-fstack-usage`, and GNU binutils. CPU pinning is optional on Linux. Hardware counters are outside this audit. The library headers and ordinary benchmark commands have no new dependencies.
+
+## Context benchmark
+
+The context microbenchmark includes plan construction, execution, terminal
+handling, and destruction. It validates the attached contexts and checks a
+checksum of all results. It covers the empty context, a short string, a
+long text literal, a nested chain with no context, three nested strings, and mixed metadata. Success and failure are measured
+separately. Use separate binaries for timing and allocation counting.
+
+```sh
+mkdir -p build
+g++ -std=c++23 -O3 -DNDEBUG -fno-exceptions -fno-rtti -Iinclude \
+  benchmarks/context.cpp -o build/context
+g++ -std=c++23 -O3 -DNDEBUG -fno-exceptions -fno-rtti -Iinclude \
+  -DRYX_BENCH_ALLOCATIONS benchmarks/context.cpp benchmarks/allocations.cpp \
+  -o build/context-alloc
+./build/context 500000
+./build/context-alloc 500000
+```
+
+For an apples-to-apples comparison against the original text-only context,
+compile the same source against the previous headers with
+`-DRYX_BENCH_TEXT_ONLY`. Repeat with the allocation instrumentation enabled.
+Timing includes the indirect workflow invocation; allocation counts exclude
+the benchmark's reporting. Compilers can eliminate unused context work in
+these small workflows, so these numbers are specific to the benchmark.
+
+Failure context is now an owned, heterogeneous tuple; an empty context has no
+diagnostic storage overhead. A field with its own heap allocation (such as a
+long string, vector or stack trace) can still allocate. Context fields are
+owned when `.ctx(value)` is called. Character arrays of up to 64 bytes
+(including any terminator) are snapshotted inline; the public failure
+still contains an owning `std::string`, constructed only on failure.
+Pointers, string views and larger character arrays retain eager string
+ownership. A dynamic number of breadcrumbs can be attached as one vector
+field.
+
+## Async terminal storage
+
+The final stage of an async chain can be consumed directly by a synchronous
+terminal handler. Small returned values (up to 256 bytes, including the
+result discriminator) need not occupy a retained slot in the coroutine
+frame. Larger values remain in the frame to limit additional stack usage.
+Suspending handlers retain their arguments as before.
+
+The storage microbenchmark compares a handwritten coroutine with ryx match
+for 8-byte, 128-byte and 1024-byte payloads. Each runs both immediate
+completion and a controlled suspend/resume through ManualEvent. It includes the
+driver, chain and operation coroutine allocations and validates all
+outcomes. It measures requested heap bytes, not peak RSS or allocator
+usable size.
+
+```sh
+g++ -std=c++23 -O3 -DNDEBUG -fno-exceptions -fno-rtti -Iinclude \
+  -Itests/harness benchmarks/async_storage.cpp -o build/async-storage
+g++ -std=c++23 -O3 -DNDEBUG -fno-exceptions -fno-rtti -Iinclude \
+  -Itests/harness -DRYX_BENCH_ALLOCATIONS benchmarks/async_storage.cpp \
+  benchmarks/allocations.cpp -o build/async-storage-alloc
+./build/async-storage 250000
+./build/async-storage-alloc 50000
+```
+
+For an incremental comparison, build these same sources against the previous
+typed-context headers as well. Run the timing binaries repeatedly in
+alternating order on the same CPU.
