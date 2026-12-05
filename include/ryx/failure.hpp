@@ -2,9 +2,8 @@
 #define RYX_FAILURE_HPP
 
 #include <cstddef>
-#include <string>
 #include <string_view>
-#include <vector>
+#include <tuple>
 
 namespace ryx {
 
@@ -25,12 +24,17 @@ template <std::size_t N> struct FixedString
   }
 };
 
-template <FixedString Tag, class E, FixedString Message = ""> struct Failure
+template <FixedString Tag, class E, FixedString Message = "",
+          class Context = std::tuple<>>
+struct Failure
 {
   static constexpr auto TAG = Tag;
 
   E cause;
-  std::vector<std::string> ctx;
+  [[no_unique_address]] Context ctx;
+
+  using ContextType = Context;
+  template <class C> using WithContext = Failure<Tag, E, Message, C>;
 
   [[nodiscard]] static constexpr std::string_view tag() noexcept
   {

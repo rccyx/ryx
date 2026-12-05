@@ -56,17 +56,13 @@ struct Tagged
 
   [[no_unique_address]] Fn fn;
 
-  template <class Returned>
-  static Fault failure(Returned& returned, [[maybe_unused]] NoContext context)
-  {
-    return {.cause = std::move(returned).error(), .ctx = {}};
-  }
+  template <class Scope>
+  using ScopedFault = typename Fault::template WithContext<typename Scope::Values>;
 
-  template <class Returned>
-  static Fault failure(Returned& returned, const Context* context)
+  template <class Returned, class Scope>
+  static ScopedFault<Scope> failure(Returned& returned, Scope context)
   {
-    return {.cause = std::move(returned).error(),
-            .ctx = _collect_context(context)};
+    return {.cause = std::move(returned).error(), .ctx = context.take()};
   }
 };
 

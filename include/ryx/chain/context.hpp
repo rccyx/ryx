@@ -3,118 +3,163 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <span>
+#include <cstring>
 #include <string>
 #include <string_view>
+#include <tuple>
+#include <type_traits>
 #include <utility>
-#include <variant>
-#include <vector>
 
 namespace ryx::detail {
 
-class Breadcrumbs
+template <class T>
+using ContextValue =
+    std::conditional_t<std::is_same_v<std::decay_t<T>, std::string_view> ||
+                           std::is_same_v<std::decay_t<T>, const char*> ||
+                           std::is_same_v<std::decay_t<T>, char*>,
+                       std::string, std::decay_t<T>>;
+
+// snapshot small character arrays without constructing an owning string until
+// the failure is materialized. pointers and views still require eager ownership.
+template <std::size_t N> struct InlineText
 {
-  using Many = std::vector<std::string>;
-  std::variant<std::string, Many> _frames;
+  // longer fields use the library's optimized C-string length routine;
+  // an extra terminator also bounds reads of fully populated arrays.
+  static constexpr bool USE_LENGTH = N > 16;
+  char text[N + USE_LENGTH];
 
-public:
-  explicit Breadcrumbs(std::string_view text)
-      : _frames(std::in_place_type<std::string>, text)
+  explicit InlineText(const char (&source)[N]) noexcept
   {
-  }
-
-  void append(std::string_view text)
-  {
-    if (auto* many = std::get_if<Many>(&_frames)) {
-      many->emplace_back(text);
-      return;
+    // copy the array representation, including any unused bytes after NUL.
+    std::memcpy(text, source, N);
+    if constexpr (USE_LENGTH) {
+      text[N] = '\0';
     }
-    std::string added(text);
-    Many many;
-    many.reserve(2);
-    many.emplace_back(std::move(std::get<std::string>(_frames)));
-    many.emplace_back(std::move(added));
-    _frames = std::move(many);
   }
 
-  [[nodiscard]] std::size_t size() const noexcept
+  InlineText(const InlineText& other) noexcept
   {
-    if (const auto* many = std::get_if<Many>(&_frames)) {
-      return many->size();
+    std::memcpy(text, other.text, sizeof(text));
+  }
+
+  InlineText& operator=(const InlineText& other) noexcept
+  {
+    if (this != &other) {
+      std::memcpy(text, other.text, sizeof(text));
     }
-    return 1;
+    return *this;
   }
 
-  void move_into(std::span<std::string> frames)
+  [[nodiscard]] operator std::string_view() const noexcept
   {
-    if (auto* many = std::get_if<Many>(&_frames)) {
-      std::ranges::move(*many, frames.begin());
+    if constexpr (USE_LENGTH) {
+      return {text, std::char_traits<char>::length(text)};
     }
     else {
-      frames.front() = std::move(std::get<std::string>(_frames));
+      const auto* end = std::find(text, text + N, '\0');
+      return {text, static_cast<std::size_t>(end - text)};
     }
-  }
-
-  [[nodiscard]] Many take()
-  {
-    if (auto* many = std::get_if<Many>(&_frames)) {
-      return std::move(*many);
-    }
-    Many frames;
-    frames.emplace_back(std::move(std::get<std::string>(_frames)));
-    return frames;
   }
 };
+
+template <class T> using TextArray = std::remove_reference_t<T>;
+
+template <class T>
+inline constexpr bool INLINE_TEXT =
+    std::is_array_v<TextArray<T>> && std::is_convertible_v<T, const char*> &&
+    std::extent_v<TextArray<T>> != 0 && std::extent_v<TextArray<T>> <= 64;
+
+template <class T>
+using ContextStorage =
+    std::conditional_t<INLINE_TEXT<T>, InlineText<std::extent_v<TextArray<T>>>,
+                       ContextValue<T>>;
+
+template <class T> struct MaterializedContext
+{
+  using Type = T;
+};
+
+template <std::size_t N> struct MaterializedContext<InlineText<N>>
+{
+  using Type = std::string;
+};
+
+template <class Tuple> struct ContextValuesOf;
+
+template <class... T> struct ContextValuesOf<std::tuple<T...>>
+{
+  using Type = std::tuple<typename MaterializedContext<T>::Type...>;
+};
+
+template <class Tuple> using ContextValues = typename ContextValuesOf<Tuple>::Type;
+
+template <class First, class Second> struct ContextJoin;
+
+template <class... First, class... Second>
+struct ContextJoin<std::tuple<First...>, std::tuple<Second...>>
+{
+  using Type = std::tuple<First..., Second...>;
+};
+
+template <class First, class Second>
+using JoinedContext = typename ContextJoin<First, Second>::Type;
 
 struct NoContext
 {
-};
+  using Values = std::tuple<>;
 
-struct Context
-{
-  Breadcrumbs& frames;
-  const Context* parent;
-};
-
-constexpr const Context*
-_context_pointer([[maybe_unused]] NoContext context) noexcept
-{
-  return nullptr;
-}
-
-constexpr const Context* _context_pointer(const Context* context) noexcept
-{
-  return context;
-}
-
-inline std::vector<std::string> _collect_context(const Context* context)
-{
-  std::size_t count = 0;
-  Breadcrumbs* only = nullptr;
-  for (const auto* node = context; node != nullptr; node = node->parent) {
-    if (node->frames.size() != 0) {
-      count += node->frames.size();
-      only = &node->frames;
-    }
+  [[nodiscard]] auto references() const noexcept
+  {
+    return std::tuple<>{};
   }
-  if (only == nullptr) {
+  [[nodiscard]] Values take() const noexcept
+  {
     return {};
   }
-  if (count == only->size()) {
-    return only->take();
+};
+
+template <class Local, class Parent> struct Context
+{
+  using Values = JoinedContext<typename Parent::Values, ContextValues<Local>>;
+
+  Local& local;
+  [[no_unique_address]] Parent parent;
+
+  // only concatenate references; each owned value is moved once into the fault.
+  [[nodiscard]] auto references() const
+  {
+    return std::tuple_cat(parent.references(),
+                          std::apply(
+                              [](auto&... values) {
+                                return std::forward_as_tuple(std::move(values)...);
+                              },
+                              local));
   }
 
-  std::vector<std::string> frames(count);
-  auto remaining = std::span(frames);
-  for (const auto* node = context; node != nullptr; node = node->parent) {
-    const auto size = node->frames.size();
-    if (size != 0) {
-      node->frames.move_into(remaining.last(size));
-      remaining = remaining.first(remaining.size() - size);
-    }
+  [[nodiscard]] Values take() const
+  {
+    return std::apply(
+        [](auto&&... values) {
+          return Values(std::forward<decltype(values)>(values)...);
+        },
+        references());
   }
-  return frames;
+};
+
+template <class Local, class Parent>
+[[nodiscard]] auto _extend_context(Local& local, Parent parent)
+{
+  if constexpr (std::tuple_size_v<Local> == 0) {
+    return parent;
+  }
+  else {
+    return Context<Local, Parent>{.local = local, .parent = parent};
+  }
 }
+
+template <class Local, class Parent = NoContext>
+using ContextScope =
+    decltype(_extend_context(std::declval<Local&>(), std::declval<Parent>()));
 
 } // namespace ryx::detail
 

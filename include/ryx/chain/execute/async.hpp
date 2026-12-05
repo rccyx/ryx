@@ -53,6 +53,11 @@ template <class Terminal, bool AwaitsFailure> struct AsyncFailure
   Terminal& terminal;
   [[no_unique_address]] std::conditional_t<AwaitsFailure, Awaiter, Empty> pending;
 
+  template <class Value> void complete_value(Value& value)
+  {
+    terminal.complete(terminal.on_value, value);
+  }
+
   template <class Fault> void capture(Fault& failure)
   {
     if constexpr (CompletionOf<std::invoke_result_t<OnFailure&, Fault&>>::ASYNC) {
@@ -64,27 +69,24 @@ template <class Terminal, bool AwaitsFailure> struct AsyncFailure
   }
 };
 
-template <class Tail, class Terminal, bool HasContext> struct AsyncRun
+template <class Tail, class Terminal, class ContextRef> struct AsyncRun
 {
   using Output = typename Terminal::Output;
-  using Stages = ChainFrame<Tail, typename Terminal::OnFailure>;
+  using Value = typename Tail::Value;
+  using Success = std::invoke_result_t<decltype(Terminal::on_value)&, Value&>;
+  static constexpr bool INLINE_SUCCESS = !CompletionOf<Success>::ASYNC;
+  using Stages =
+      ChainFrame<Tail, typename Terminal::OnFailure, ContextRef, INLINE_SUCCESS>;
   static constexpr bool AWAITS_FAILURE = Stages::AWAITS_FAILURE;
 
   Tail& tail;
-  [[no_unique_address]] std::conditional_t<HasContext, Context, NoContext> context;
+  [[no_unique_address]] ContextRef context;
   [[no_unique_address]] Stages stages;
   AsyncFailure<Terminal, AWAITS_FAILURE> failure;
 
   template <std::size_t I> auto locate()
   {
-    if constexpr (HasContext) {
-      return stages.template locate<I>(
-          ChainScope{.tail = tail, .context = &context});
-    }
-    else {
-      return stages.template locate<I>(
-          ChainScope{.tail = tail, .context = NoContext{}});
-    }
+    return stages.template locate<I>(ChainScope{.tail = tail, .context = context});
   }
 };
 
@@ -157,7 +159,8 @@ template <std::size_t... I> struct AsyncExecutor<std::index_sequence<I...>>
   static task<R> run(Chain&& chain, Terminal<OnValue, OnFailure>&& terminal)
   {
     using Binding = AsyncTerminal<R, OnValue, OnFailure>;
-    using Run = AsyncRun<typename Chain::LastStage, Binding, Chain::HAS_CONTEXT>;
+    using Run =
+        AsyncRun<typename Chain::LastStage, Binding, typename Chain::RootContext>;
     constexpr auto BOUNDARIES = _boundaries<Run>();
     return [&]<std::size_t... B>(
                [[maybe_unused]] std::index_sequence<B...> boundaries) {
@@ -213,13 +216,8 @@ private:
     if (completed &&
         _sync_range<Run, _begin<Boundaries, sizeof...(B)>(), sizeof...(I)>(run))
     {
-      using Return = std::invoke_result_t<decltype(terminal.on_value)&,
-                                          typename Chain::Value&>;
-      if constexpr (CompletionOf<Return>::ASYNC) {
+      if constexpr (!Run::INLINE_SUCCESS) {
         co_return co_await terminal.on_value(run.stages.value());
-      }
-      else {
-        co_return terminal.complete(terminal.on_value, run.stages.value());
       }
     }
     if constexpr (Run::AWAITS_FAILURE) {
@@ -237,12 +235,7 @@ private:
 
   template <class Chain> static auto _root_context(Chain& chain)
   {
-    if constexpr (Chain::HAS_CONTEXT) {
-      return Context{.frames = chain._frames, .parent = nullptr};
-    }
-    else {
-      return NoContext{};
-    }
+    return _extend_context(chain._frames, NoContext{});
   }
 };
 

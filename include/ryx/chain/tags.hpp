@@ -1,6 +1,7 @@
 #ifndef RYX_CHAIN_TAGS_HPP
 #define RYX_CHAIN_TAGS_HPP
 
+#include "ryx/chain/context.hpp"
 #include "ryx/failure.hpp"
 #include "ryx/result.hpp"
 
@@ -28,6 +29,10 @@ struct TagSet<std::index_sequence<I...>, Entries...> : IndexedKey<I, Entries>...
 
 template <class... Entries> struct Tags
 {
+  template <class C>
+  using WithContext = Tags<typename Entries::template WithContext<
+      JoinedContext<C, typename Entries::ContextType>>...>;
+
   template <class T> using Outcome = Result<T, std::variant<Entries...>>;
 
   using Keys = TagSet<std::index_sequence_for<Entries...>, Entries...>;

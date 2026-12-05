@@ -14,10 +14,10 @@
 
 namespace ryx {
 
-template <class Tail, bool HasContext>
-Result(detail::Chain<Tail, HasContext>&&)
-    -> Result<typename detail::Chain<Tail, HasContext>::Payload,
-              typename detail::Chain<Tail, HasContext>::Outcome::error_type>;
+template <class Tail, class Context>
+Result(detail::Chain<Tail, Context>&&)
+    -> Result<typename detail::Chain<Tail, Context>::Payload,
+              typename detail::Chain<Tail, Context>::Outcome::error_type>;
 
 template <FixedString Tag, class Fn> [[nodiscard]] auto run(Fn&& fn)
 {

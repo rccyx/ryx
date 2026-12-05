@@ -23,10 +23,10 @@ template <FixedString Tag, class Fn> struct Arm
     return Tag.view();
   }
 
-  template <class E, FixedString Message>
-  decltype(auto) operator()(Failure<Tag, E, Message>& failure)
+  template <class E, FixedString Message, class Context>
+  decltype(auto) operator()(Failure<Tag, E, Message, Context>& failure)
   {
-    static_assert(std::is_invocable_v<Fn&, Failure<Tag, E, Message>&>,
+    static_assert(std::is_invocable_v<Fn&, Failure<Tag, E, Message, Context>&>,
                   "ryx error handler must accept its tagged failure type");
     return _invoke(fn, failure);
   }

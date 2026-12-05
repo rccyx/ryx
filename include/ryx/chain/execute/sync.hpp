@@ -24,11 +24,10 @@ struct SyncExecutor
   static R run(Chain& chain, Route route)
   {
     if constexpr (Chain::HAS_CONTEXT) {
-      const Context context{.frames = chain._frames,
-                            .parent = _context_pointer(route.context)};
+      auto context = _extend_context(chain._frames, route.context);
       SyncRoute scoped{.on_value = route.on_value,
                        .on_failure = route.on_failure,
-                       .context = &context};
+                       .context = context};
       return _walk<R, 0>(Cursor{.tail = chain._tail, .route = scoped}, UNIT);
     }
     else {

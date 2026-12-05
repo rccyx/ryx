@@ -20,11 +20,12 @@
 
 namespace ryx::detail {
 
-template <class Tail, bool HasContext = false> class Chain
+template <class Tail, class Frames = std::tuple<>> class Chain
 {
 public:
   using Value = typename Tail::Value;
-  using Failures = typename Tail::Failures;
+  using Failures =
+      typename Tail::Failures::template WithContext<ContextValues<Frames>>;
   static constexpr bool ASYNC = Tail::ASYNC;
   using Payload =
       std::conditional_t<std::is_same_v<Value, ValueSlot<void>>, void, Value>;
@@ -32,11 +33,12 @@ public:
 
 private:
   template <class> friend struct AsyncExecutor;
-  template <class, class> friend struct StageFrame;
+  template <class, class, class, bool> friend struct StageFrame;
   friend struct SyncExecutor;
   using LastStage = Tail;
-  static constexpr bool HAS_CONTEXT = HasContext;
-  using Frames = std::conditional_t<HasContext, Breadcrumbs, Empty>;
+  static constexpr bool HAS_CONTEXT = std::tuple_size_v<Frames> != 0;
+  using ContextType = Frames;
+  using RootContext = ContextScope<Frames>;
 
   [[no_unique_address]] Tail _tail;
   [[no_unique_address]] Frames _frames;
@@ -45,6 +47,13 @@ public:
   explicit Chain(Tail&& tail, Frames&& frames = {})
       : _tail(std::move(tail))
       , _frames(std::move(frames))
+  {
+  }
+
+  template <class... Args>
+  explicit Chain(Tail&& tail, std::in_place_t, Args&&... args)
+      : _tail(std::move(tail))
+      , _frames(std::forward<Args>(args)...)
   {
   }
 
@@ -70,22 +79,23 @@ public:
       static_assert(!Message.view().empty(), "ryx msg must not be empty");
       using Next = Stage<decltype(_tail.previous),
                          typename Op::template WithMessage<Message>>;
-      return Chain<Next, HasContext>(
+      return Chain<Next, Frames>(
           Next{.previous = std::move(_tail.previous),
                .operation = {std::move(_tail.operation.fn)}},
           std::move(_frames));
     }
   }
 
-  [[nodiscard]] auto ctx(std::string_view text) &&
+  template <class T> [[nodiscard]] auto ctx(T&& value) &&
   {
-    if constexpr (HasContext) {
-      _frames.append(text);
-      return std::move(*this);
-    }
-    else {
-      return Chain<Tail, true>(std::move(_tail), Breadcrumbs(text));
-    }
+    using Next = JoinedContext<Frames, std::tuple<ContextStorage<T>>>;
+    return std::apply(
+        [&](auto&&... previous) {
+          return Chain<Tail, Next>(std::move(_tail), std::in_place,
+                                   std::forward<decltype(previous)>(previous)...,
+                                   std::forward<T>(value));
+        },
+        std::move(_frames));
   }
 
   [[nodiscard]] operator Outcome() &&
@@ -148,7 +158,7 @@ private:
   template <class Operation, class Fn> auto _append(Fn&& fn)
   {
     using Next = Stage<Tail, Operation>;
-    return Chain<Next, HasContext>(
+    return Chain<Next, Frames>(
         Next{.previous = std::move(_tail), .operation = {std::forward<Fn>(fn)}},
         std::move(_frames));
   }
@@ -157,7 +167,8 @@ private:
   auto _finish(Terminal<OnValue, OnFailure> terminal)
   {
     if constexpr (ASYNC || AsyncArms) {
-      using Indices = std::make_index_sequence<ChainFrame<Tail, OnFailure>::COUNT>;
+      using Indices = std::make_index_sequence<
+          ChainFrame<Tail, OnFailure, RootContext>::COUNT>;
       return AsyncExecutor<Indices>::template run<R>(std::move(*this),
                                                      std::move(terminal));
     }

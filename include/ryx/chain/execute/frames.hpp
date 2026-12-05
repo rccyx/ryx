@@ -41,23 +41,32 @@ template <class Failure, class ContextRef> struct FaultRoute
   Failure& failure;
 };
 
-template <class Tail, class OnFailure> struct ChainFrame;
-template <class Operation, class OnFailure> struct StageFrame;
+template <class Tail, class OnFailure, class ContextRef, bool Terminal = false>
+struct ChainFrame;
+template <class Operation, class OnFailure, class ContextRef,
+          bool Terminal = false>
+struct StageFrame;
 
-template <auto Tag, class Fn, class Input, auto Message, class OnFailure>
-struct StageFrame<Tagged<Tag, Fn, Input, Message>, OnFailure>
+template <auto Tag, class Fn, class Input, auto Message, class OnFailure,
+          class ContextRef, bool Terminal>
+struct StageFrame<Tagged<Tag, Fn, Input, Message>, OnFailure, ContextRef, Terminal>
 {
   using Operation = Tagged<Tag, Fn, Input, Message>;
   using Return = typename Operation::Return;
-  using Fault = typename Operation::Fault;
+  using Fault = typename Operation::template ScopedFault<ContextRef>;
   using Returned = typename CompletionOf<Return>::Value;
   static constexpr std::size_t COUNT = 1;
   static constexpr bool ASYNC = Operation::ASYNC;
   static constexpr bool AWAITS_FAILURE =
       CompletionOf<std::invoke_result_t<OnFailure&, Fault&>>::ASYNC;
 
+  // synchronous terminal consumption can use a small local result. retain
+  // larger results in the coroutine frame to bound additional stack usage.
+  static constexpr std::size_t INLINE_RESULT_LIMIT = 256;
   static constexpr bool RETAIN =
-      !std::is_void_v<typename Operation::Payload> || AWAITS_FAILURE;
+      (!std::is_void_v<typename Operation::Payload> &&
+       (!Terminal || sizeof(Returned) > INLINE_RESULT_LIMIT)) ||
+      AWAITS_FAILURE;
 
   struct NoValue
   {
@@ -82,17 +91,21 @@ struct StageFrame<Tagged<Tag, Fn, Input, Message>, OnFailure>
     }
   }
 
-  template <std::size_t I, class ContextRef>
+  template <std::size_t I>
   auto locate(const StageCall<Operation, Input, ContextRef>& call)
   {
     static_assert(I == 0);
     return LocatedStage{.frame = *this, .call = call};
   }
 
-  template <class Failure, class ContextRef>
+  template <class Failure>
   bool finish(Returned& outcome, FaultRoute<Failure, ContextRef> route)
   {
     if (outcome) {
+      if constexpr (Terminal) {
+        route.failure.complete_value(
+            _payload<typename Operation::Payload>(outcome));
+      }
       return true;
     }
     if constexpr (AWAITS_FAILURE) {
@@ -106,7 +119,7 @@ struct StageFrame<Tagged<Tag, Fn, Input, Message>, OnFailure>
     return false;
   }
 
-  template <class Failure, class ContextRef>
+  template <class Failure>
   bool run(const StageCall<Operation, Input, ContextRef>& call, Failure& failure)
   {
     const FaultRoute route{.context = call.context, .failure = failure};
@@ -121,62 +134,51 @@ struct StageFrame<Tagged<Tag, Fn, Input, Message>, OnFailure>
   }
 };
 
-template <class Fn, class Input, class OnFailure>
-struct StageFrame<Nested<Fn, Input>, OnFailure>
+template <class Fn, class Input, class OnFailure, class ContextRef, bool Terminal>
+struct StageFrame<Nested<Fn, Input>, OnFailure, ContextRef, Terminal>
 {
   using Operation = Nested<Fn, Input>;
   using Child = typename Operation::Child;
   using Tail = typename Child::LastStage;
-  static constexpr std::size_t COUNT = 1 + ChainFrame<Tail, OnFailure>::COUNT;
+  using ChildContext = ContextScope<typename Child::ContextType, ContextRef>;
+  using Stages = ChainFrame<Tail, OnFailure, ChildContext, Terminal>;
+  static constexpr std::size_t COUNT = 1 + Stages::COUNT;
   static constexpr bool ASYNC = false;
-  static constexpr bool AWAITS_FAILURE =
-      ChainFrame<Tail, OnFailure>::AWAITS_FAILURE;
+  static constexpr bool AWAITS_FAILURE = Stages::AWAITS_FAILURE;
 
   Held<Child> child;
-  [[no_unique_address]] std::conditional_t<Child::HAS_CONTEXT, Held<Context>,
-                                           Empty> context;
   // later stages can borrow from both the child chain and its context.
-  [[no_unique_address]] ChainFrame<Tail, OnFailure> stages;
+  [[no_unique_address]] Stages stages;
 
   typename Child::Value& value()
   {
     return stages.value();
   }
 
-  template <std::size_t I, class ContextRef>
+  template <std::size_t I>
   auto locate(const StageCall<Operation, Input, ContextRef>& call)
   {
     if constexpr (I == 0) {
       return LocatedStage{.frame = *this, .call = call};
     }
     else {
-      if constexpr (Child::HAS_CONTEXT) {
-        return stages.template locate<I - 1>(
-            ChainScope{.tail = child.get()._tail, .context = &context.get()});
-      }
-      else {
-        return stages.template locate<I - 1>(
-            ChainScope{.tail = child.get()._tail, .context = call.context});
-      }
+      return stages.template locate<I - 1>(ChainScope{
+          .tail = child.get()._tail,
+          .context = _extend_context(child.get()._frames, call.context)});
     }
   }
 
-  template <class Failure, class ContextRef>
+  template <class Failure>
   bool run(const StageCall<Operation, Input, ContextRef>& call,
            [[maybe_unused]] Failure& failure)
   {
     child.construct([&] { return call.invoke(); });
-    if constexpr (Child::HAS_CONTEXT) {
-      context.construct([&] {
-        return Context{.frames = child.get()._frames,
-                       .parent = _context_pointer(call.context)};
-      });
-    }
     return true;
   }
 };
 
-template <class OnFailure> struct ChainFrame<Start, OnFailure>
+template <class OnFailure, class ContextRef, bool Terminal>
+struct ChainFrame<Start, OnFailure, ContextRef, Terminal>
 {
   static constexpr std::size_t COUNT = 0;
   static constexpr bool AWAITS_FAILURE = false;
@@ -187,11 +189,12 @@ template <class OnFailure> struct ChainFrame<Start, OnFailure>
   }
 };
 
-template <class Previous, class Operation, class OnFailure>
-struct ChainFrame<Stage<Previous, Operation>, OnFailure>
+template <class Previous, class Operation, class OnFailure, class ContextRef,
+          bool Terminal>
+struct ChainFrame<Stage<Previous, Operation>, OnFailure, ContextRef, Terminal>
 {
-  using Earlier = ChainFrame<Previous, OnFailure>;
-  using Current = StageFrame<Operation, OnFailure>;
+  using Earlier = ChainFrame<Previous, OnFailure, ContextRef>;
+  using Current = StageFrame<Operation, OnFailure, ContextRef, Terminal>;
   static constexpr std::size_t COUNT = Earlier::COUNT + Current::COUNT;
 
   [[no_unique_address]] Earlier previous;
@@ -205,7 +208,7 @@ struct ChainFrame<Stage<Previous, Operation>, OnFailure>
     return current.value();
   }
 
-  template <std::size_t I, class ContextRef>
+  template <std::size_t I>
   auto locate(ChainScope<Stage<Previous, Operation>, ContextRef> scope)
   {
     if constexpr (I < Earlier::COUNT) {
