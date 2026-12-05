@@ -63,10 +63,34 @@ void sync_suffix_retains_immovable_value_after_async()
   check(alive == 0);
 }
 
+void sync_terminal_consumes_immovable_final_value()
+{
+  ManualEvent event;
+  int alive = 0;
+  auto pending =
+      ryx::run<"FetchFailed">([&]() -> ryx::task<std::expected<void, int>> {
+        co_await event;
+        co_return std::expected<void, int>{};
+      })
+          .next<"OwnerFailed">([&] {
+            return std::expected<LifetimeProbe, int>(std::in_place, alive);
+          })
+          .match(
+              [](const LifetimeProbe& value) {
+                check(value.alive == 1);
+                return 42;
+              },
+              ryx::on<"FetchFailed">([](auto&) { return 0; }),
+              ryx::on<"OwnerFailed">([](auto&) { return 0; }));
+  check(resume_awaited<int>(event, std::move(pending)) == 42);
+  check(alive == 0);
+}
+
 } // namespace
 
 int main()
 {
   promotes_sync_prefix_with_immovable_value();
   sync_suffix_retains_immovable_value_after_async();
+  sync_terminal_consumes_immovable_final_value();
 }
