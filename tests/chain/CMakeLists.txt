@@ -8,6 +8,7 @@ add_ryx_tests(
   execution/short_circuit.cpp
   execution/void_stages.cpp
   failure/context.cpp
+  failure/structured_context.cpp
   failure/terminal_parity.cpp
   failure/messages/async_lifetime.cpp
   failure/messages/metadata.cpp

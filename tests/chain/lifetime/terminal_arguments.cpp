@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -63,7 +64,8 @@ void async_failure_handler_promotes_sync_chain_and_owns_cause()
 }
 
 using Error = std::unique_ptr<int>;
-using Failure = ryx::Failure<"QueryFailed", Error>;
+using Failure = ryx::Failure<"QueryFailed", Error, "",
+                             std::tuple<std::string, std::string, std::string>>;
 
 ryx::task<std::expected<void, Error>> _query(ManualEvent& event)
 {
@@ -74,7 +76,7 @@ ryx::task<std::expected<void, Error>> _query(ManualEvent& event)
 ryx::task<int> _report(ManualEvent& event, Failure& failure)
 {
   co_await event;
-  check(failure.ctx == std::vector<std::string>{"outer", "inner", "query"});
+  check(failure.ctx == std::tuple{"outer", "inner", "query"});
   co_return *failure.cause;
 }
 

@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -19,13 +20,12 @@ constexpr std::size_t COUNT = 4096;
 
 template <class Plan> auto _frames(Plan plan, std::size_t count)
 {
-  auto framed = std::move(plan).ctx("0");
-  for (std::size_t i = 1; i < count; ++i) {
-    auto text = std::to_string(i);
-    framed = std::move(framed).ctx(text);
-    text.clear();
+  std::vector<std::string> frames;
+  frames.reserve(count);
+  for (std::size_t i = 0; i < count; ++i) {
+    frames.emplace_back(std::to_string(i));
   }
-  return framed;
+  return std::move(plan).ctx(std::move(frames));
 }
 
 void unbounded_owned_context_keeps_order()
@@ -40,13 +40,14 @@ void unbounded_owned_context_keeps_order()
                   .ctx("last");
   const ryx::Result outcome = std::move(plan);
   check(!outcome);
-  using Fault = ryx::Failure<"Failed", int, "Failure">;
+  using Fault = ryx::Failure<"Failed", int, "Failure",
+                             std::tuple<std::vector<std::string>, std::string>>;
   const auto& failure = check_alternative<Fault>(outcome.error());
-  check(failure.cause == 42 && failure.ctx.size() == COUNT + 1);
+  check(failure.cause == 42 && std::get<0>(failure.ctx).size() == COUNT);
   for (std::size_t i = 0; i < COUNT; ++i) {
-    check(failure.ctx[i] == std::to_string(i));
+    check(std::get<0>(failure.ctx)[i] == std::to_string(i));
   }
-  check(failure.ctx.back() == "last");
+  check(std::get<1>(failure.ctx) == "last");
 }
 
 ryx::task<std::expected<void, int>> _fail(ManualEvent& event)
@@ -72,7 +73,14 @@ StartedCoroutine _await_nested(ManualEvent& event,
                   .next([&] { return _child(event); });
   auto outcome = co_await std::move(plan);
   check(!outcome);
-  observed = std::move(std::get<ryx::Failure<"Failed", int>>(outcome.error()).ctx);
+  using Fault =
+      ryx::Failure<"Failed", int, "",
+                   std::tuple<std::string, std::string, std::vector<std::string>>>;
+  auto& context = std::get<Fault>(outcome.error()).ctx;
+  observed = {std::get<0>(context), std::get<1>(context)};
+  for (auto& frame : std::get<2>(context)) {
+    observed.push_back(std::move(frame));
+  }
 }
 
 void nested_context_crosses_contextless_chains()
@@ -103,9 +111,10 @@ void context_from_successful_child_does_not_leak()
               []() -> std::expected<void, int> { return std::unexpected(42); })
           .ctx("suffix");
   check(!outcome);
-  const auto& fault =
-      check_alternative<ryx::Failure<"Failed", int>>(outcome.error());
-  check(fault.ctx == std::vector<std::string>{"parent", "suffix"});
+  const auto& fault = check_alternative<
+      ryx::Failure<"Failed", int, "", std::tuple<std::string, std::string>>>(
+      outcome.error());
+  check(fault.ctx == std::tuple{"parent", "suffix"});
 }
 
 void context_owns_text_after_the_source_changes()
@@ -120,10 +129,36 @@ void context_owns_text_after_the_source_changes()
   static_assert(std::same_as<decltype(outcome), decltype(plan)::Outcome>);
   check(!outcome);
   const auto& failure =
-      check_alternative<ryx::Failure<"QueryFailed", std::unique_ptr<int>>>(
-          outcome.error());
+      check_alternative<ryx::Failure<"QueryFailed", std::unique_ptr<int>, "",
+                                     std::tuple<std::string>>>(outcome.error());
   check(*failure.cause == 42);
-  check(failure.ctx == std::vector<std::string>{"original"});
+  check(failure.ctx == std::tuple{"original"});
+}
+
+void inline_text_snapshots_c_arrays_and_preserves_string_types()
+{
+  char buffer[64];
+  buffer[0] = 'x';
+  buffer[1] = '\0';
+  const char embedded[] = "first\0ignored";
+  char long_buffer[80] = "long buffer";
+  constexpr char LONG_TEXT[] =
+      "a diagnostic longer than the small string optimization";
+  auto plan = ryx::run<"Failed">(
+                  []() -> std::expected<int, int> { return std::unexpected(42); })
+                  .ctx(buffer)
+                  .ctx(embedded)
+                  .ctx(long_buffer)
+                  .ctx(LONG_TEXT);
+  buffer[0] = 'y';
+  long_buffer[0] = 'X';
+  using Fault =
+      ryx::Failure<"Failed", int, "",
+                   std::tuple<std::string, std::string, std::string, std::string>>;
+  const ryx::Result outcome = std::move(plan);
+  check(!outcome);
+  const auto& fault = check_alternative<Fault>(outcome.error());
+  check(fault.ctx == std::tuple{"x", "first", "long buffer", LONG_TEXT});
 }
 
 void empty_context_is_preserved_during_promotion()
@@ -136,9 +171,10 @@ void empty_context_is_preserved_during_promotion()
   text.clear();
   const ryx::Result outcome = std::move(plan);
   check(!outcome);
-  const auto& failure =
-      check_alternative<ryx::Failure<"Failed", int>>(outcome.error());
-  check(failure.ctx == std::vector<std::string>{"", "second"});
+  const auto& failure = check_alternative<
+      ryx::Failure<"Failed", int, "", std::tuple<std::string, std::string>>>(
+      outcome.error());
+  check(failure.ctx == std::tuple{"", "second"});
 }
 
 StartedCoroutine _contextless_root_enters_contextful_child(ManualEvent& event)
@@ -151,8 +187,9 @@ StartedCoroutine _contextless_root_enters_contextful_child(ManualEvent& event)
           .next<"Skipped">([] { return std::expected<void, int>{}; });
   check(!outcome);
   const auto& failure =
-      check_alternative<ryx::Failure<"Child", int>>(outcome.error());
-  check(failure.ctx == std::vector<std::string>{"child"});
+      check_alternative<ryx::Failure<"Child", int, "", std::tuple<std::string>>>(
+          outcome.error());
+  check(failure.ctx == std::tuple{"child"});
 }
 
 void async_child_has_own_context()
@@ -169,6 +206,7 @@ void async_child_has_own_context()
 int main()
 {
   context_owns_text_after_the_source_changes();
+  inline_text_snapshots_c_arrays_and_preserves_string_types();
   empty_context_is_preserved_during_promotion();
   async_child_has_own_context();
   unbounded_owned_context_keeps_order();

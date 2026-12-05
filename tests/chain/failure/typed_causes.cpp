@@ -7,6 +7,7 @@
 #include <memory>
 #include <string>
 #include <system_error>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -72,19 +73,22 @@ void preserves_five_typed_causes_through_nested_steps()
                   })
                   .ctx("starting the service");
 
-  using ConnectFailure = ryx::Failure<"ConnectFailed", ServiceError>;
+  using ConnectFailure =
+      ryx::Failure<"ConnectFailed", ServiceError, "",
+                   std::tuple<std::string, std::string, std::string>>;
   using Outcome =
       ryx::Result<void,
-                  std::variant<ryx::Failure<"ReadSettingsFailed", std::errc>,
-                               ryx::Failure<"DatabaseLookupFailed", std::errc>,
+                  std::variant<ryx::Failure<"ReadSettingsFailed", std::errc, "",
+                                            std::tuple<std::string>>,
+                               ryx::Failure<"DatabaseLookupFailed", std::errc, "",
+                                            std::tuple<std::string, std::string>>,
                                ConnectFailure>>;
   static_assert(std::same_as<decltype(plan)::Outcome, Outcome>);
   const Outcome outcome(std::move(plan));
   check(!outcome);
   const auto& failure = check_alternative<ConnectFailure>(outcome.error());
-  check(failure.ctx == std::vector<std::string>{"starting the service",
-                                                "opening the database",
-                                                "connecting"});
+  check(failure.ctx ==
+        std::tuple{"starting the service", "opening the database", "connecting"});
 
   const auto& service = failure.cause;
   const auto& settings = service.cause;

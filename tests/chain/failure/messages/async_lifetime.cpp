@@ -11,13 +11,15 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 namespace {
 
 using Error = std::unique_ptr<int>;
-using Fault = ryx::Failure<"ReadFailed", Error, "Unable to read">;
+using Fault = ryx::Failure<"ReadFailed", Error, "Unable to read",
+                           std::tuple<std::string, std::string>>;
 
 ryx::task<std::expected<int, Error>> _read(ManualEvent& event)
 {
@@ -43,7 +45,7 @@ ryx::task<std::string_view> _report(ManualEvent& event, const Fault& fault)
 {
   co_await event;
   check(*fault.cause == 42);
-  check(fault.ctx == std::vector<std::string>{"parent", "child"});
+  check(fault.ctx == std::tuple{"parent", "child"});
   co_return Fault::msg();
 }
 

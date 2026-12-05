@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -93,10 +94,16 @@ void routes_each_failure_and_keeps_exact_types()
   for (const auto& entry : cases) {
     std::vector<Observation> observed;
     const auto report =
-        [&]<ryx::FixedString Tag>(const ryx::Failure<Tag, std::errc>& error) {
+        [&]<ryx::FixedString Tag, class Context>(
+            const ryx::Failure<Tag, std::errc, "", Context>& error) {
           static_assert(std::same_as<decltype(error.cause), std::errc>);
-          observed.push_back(
-              {.tag = error.tag(), .cause = error.cause, .ctx = error.ctx});
+          observed.push_back({.tag = error.tag(),
+                              .cause = error.cause,
+                              .ctx = std::apply(
+                                  [](const auto&... frames) {
+                                    return std::vector<std::string>{frames...};
+                                  },
+                                  error.ctx)});
         };
     ryx::run<"InputMissing">([&] { return _read_port_text(entry.input); })
         .next(_decode)

@@ -30,7 +30,7 @@ expect_rejections(callback_signatures.cpp
   "ryx callback must accept the previous value" VALUE_STAGE_ARITY)
 expect_rejections(callback_signatures.cpp
   "ryx error handler must accept its tagged failure type"
-  WRONG_ERROR_TYPE WRONG_MSG_TYPE)
+  WRONG_ERROR_TYPE WRONG_MSG_TYPE WRONG_CONTEXT_TYPE)
 expect_rejections(stage_messages.cpp "ryx msg already set for stage" DUPLICATE_MSG)
 expect_rejections(stage_messages.cpp "ryx msg must not be empty" EMPTY_MSG)
 expect_rejections(stage_messages.cpp "ryx msg requires a tagged stage" NESTED_MSG)

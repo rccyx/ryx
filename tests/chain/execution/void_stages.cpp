@@ -9,6 +9,7 @@
 #include <memory>
 #include <string>
 #include <system_error>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -69,10 +70,11 @@ StartedCoroutine awaits_async_void_failure()
 {
   const auto outcome = co_await ryx::run<"Offline">(_offline).ctx("fetching");
   check(!outcome);
-  const auto& error =
-      check_alternative<ryx::Failure<"Offline", FetchError>>(outcome.error());
+  const auto& error = check_alternative<
+      ryx::Failure<"Offline", FetchError, "", std::tuple<std::string>>>(
+      outcome.error());
   check(error.cause == FetchError::unavailable);
-  check(error.ctx == std::vector<std::string>{"fetching"});
+  check(error.ctx == std::tuple{"fetching"});
 }
 
 StartedCoroutine matches_async_void_success()

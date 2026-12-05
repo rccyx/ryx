@@ -5,6 +5,7 @@
 #include <concepts>
 #include <expected>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -39,8 +40,10 @@ struct Observation
 };
 
 using ReadFailure =
-    ryx::Failure<"ReadFailed", ConfigError, "configuration unavailable">;
-using WriteFailure = ryx::Failure<"WriteFailed", bool>;
+    ryx::Failure<"ReadFailed", ConfigError, "configuration unavailable",
+                 std::tuple<std::string>>;
+using WriteFailure =
+    ryx::Failure<"WriteFailed", bool, "", std::tuple<std::string>>;
 using Outcome = ryx::Result<std::string, std::variant<ReadFailure, WriteFailure>>;
 
 auto _configuration(ReadPolicy policy, Observation& observed)
@@ -122,7 +125,7 @@ void native_failure_translation_preserves_stage_identity()
   check(failure.tag() == "ReadFailed");
   check(failure.msg() == "configuration unavailable");
   check(failure.cause == ConfigError::unavailable);
-  check(failure.ctx == std::vector<std::string>{"loading configuration"});
+  check(failure.ctx == std::tuple{"loading configuration"});
   check(observed.transforms == 1 && observed.validations == 1);
   check(observed.recoveries == 1 && observed.translations == 1);
   check(observed.writes == 0);

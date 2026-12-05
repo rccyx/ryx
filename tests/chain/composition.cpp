@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -15,12 +16,17 @@
 namespace {
 
 using Code = std::errc;
-template <ryx::FixedString Tag> using Fault = ryx::Failure<Tag, Code>;
-using OrderOutcome =
-    ryx::Result<int,
-                std::variant<Fault<"OrderFailed">, Fault<"ReadQuantityFailed">,
-                             Fault<"AdjustFailed">, Fault<"QuoteFailed">,
-                             Fault<"PriceFailed">, Fault<"PublishFailed">>>;
+template <ryx::FixedString Tag, class Context = std::tuple<std::string>>
+using Fault = ryx::Failure<Tag, Code, "", Context>;
+using OrderOutcome = ryx::Result<
+    int,
+    std::variant<
+        Fault<"OrderFailed">,
+        Fault<"ReadQuantityFailed", std::tuple<std::string, std::string>>,
+        Fault<"AdjustFailed", std::tuple<std::string, std::string>>,
+        Fault<"QuoteFailed", std::tuple<std::string, std::string>>,
+        Fault<"PriceFailed", std::tuple<std::string, std::string, std::string>>,
+        Fault<"PublishFailed">>>;
 
 struct Order
 {
@@ -91,14 +97,14 @@ StartedCoroutine _place_order(int quantity, Order& order)
   order.outcome.emplace(std::move(outcome));
 }
 
-template <ryx::FixedString Tag>
-const Fault<Tag>& _order_failure(const Order& order)
+template <ryx::FixedString Tag, class Context>
+const Fault<Tag, Context>& _order_failure(const Order& order)
 {
   if (!order.outcome) {
     fail_check();
   }
   check(!*order.outcome);
-  return check_alternative<Fault<Tag>>(order.outcome->error());
+  return check_alternative<Fault<Tag, Context>>(order.outcome->error());
 }
 
 void composes_sibling_and_nested_chains()
@@ -113,18 +119,21 @@ void failure_skips_later_children_and_keeps_context()
 {
   Order early;
   check(_place_order(0, early).done());
-  const auto& quantity = _order_failure<"ReadQuantityFailed">(early);
+  const auto& quantity =
+      _order_failure<"ReadQuantityFailed", std::tuple<std::string, std::string>>(
+          early);
   check(quantity.cause == Code::invalid_argument);
-  check(quantity.ctx ==
-        std::vector<std::string>{"placing order", "normalizing quantity"});
+  check(quantity.ctx == std::tuple{"placing order", "normalizing quantity"});
   check(!early.published);
 
   Order late;
   check(_place_order(-2, late).done());
-  const auto& price = _order_failure<"PriceFailed">(late);
+  const auto& price =
+      _order_failure<"PriceFailed",
+                     std::tuple<std::string, std::string, std::string>>(late);
   check(price.cause == Code::result_out_of_range);
-  check(price.ctx == std::vector<std::string>{"placing order", "building quote",
-                                              "pricing items"});
+  check(price.ctx ==
+        std::tuple{"placing order", "building quote", "pricing items"});
   check(!late.published);
 }
 

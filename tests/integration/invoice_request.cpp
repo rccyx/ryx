@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <tuple>
 
 namespace {
 
@@ -20,7 +21,8 @@ struct Request
 };
 
 using QueryFailure =
-    ryx::Failure<"QueryFailed", std::exception_ptr, "Could not load invoices">;
+    ryx::Failure<"QueryFailed", std::exception_ptr, "Could not load invoices",
+                 std::tuple<std::string, std::string>>;
 
 int _receive_rows(bool connected)
 {
@@ -72,9 +74,11 @@ int _report_query_failure(const QueryFailure& failure)
   std::fflush(stdout);
   std::fprintf(stderr, "%.*s [%.*s]\n", static_cast<int>(MSG.size()), MSG.data(),
                static_cast<int>(TAG.size()), TAG.data());
-  for (const auto& frame : failure.ctx) {
-    std::fprintf(stderr, "  context: %s\n", frame.c_str());
-  }
+  std::apply(
+      [](const auto&... frames) {
+        (std::fprintf(stderr, "  context: %s\n", frames.c_str()), ...);
+      },
+      failure.ctx);
   try {
     std::rethrow_exception(failure.cause);
   }

@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -60,12 +61,13 @@ void converts_to_tagged_result()
   static_assert(std::same_as<decltype(success), Outcome>);
   check(success && *success == 42);
 
-  const Outcome read(_config("").ctx("loading settings"));
+  const ryx::Result read = _config("").ctx("loading settings");
   check(!read);
-  const auto& read_failure =
-      check_alternative<ryx::Failure<"ReadFailed", ReadError>>(read.error());
+  const auto& read_failure = check_alternative<
+      ryx::Failure<"ReadFailed", ReadError, "", std::tuple<std::string>>>(
+      read.error());
   check(read_failure.cause == ReadError::empty);
-  check(read_failure.ctx == std::vector<std::string>{"loading settings"});
+  check(read_failure.ctx == std::tuple{"loading settings"});
 
   const Outcome parse(_config("bad"));
   check(!parse);
@@ -83,13 +85,23 @@ void promotes_nested_tags_and_context()
           })
           .ctx("loading");
 
-  const auto description = std::move(plan).match(
-      [](int&) { return std::vector<std::string>{}; },
-      ryx::on<"ReadFailed">([](auto& failure) { return failure.ctx; }),
-      ryx::on<"ParseFailed">([](auto& failure) {
-        check(failure.cause == std::errc::invalid_argument);
-        return failure.ctx;
-      }));
+  const auto description =
+      std::move(plan).match([](int&) { return std::vector<std::string>{}; },
+                            ryx::on<"ReadFailed">([](auto& failure) {
+                              return std::apply(
+                                  [](const auto&... frames) {
+                                    return std::vector<std::string>{frames...};
+                                  },
+                                  failure.ctx);
+                            }),
+                            ryx::on<"ParseFailed">([](auto& failure) {
+                              check(failure.cause == std::errc::invalid_argument);
+                              return std::apply(
+                                  [](const auto&... frames) {
+                                    return std::vector<std::string>{frames...};
+                                  },
+                                  failure.ctx);
+                            }));
 
   check(description == std::vector<std::string>{"loading", "parsing"});
 }

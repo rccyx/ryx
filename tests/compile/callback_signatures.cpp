@@ -32,6 +32,10 @@ int main()
   return ryx::run<"First">(READ).msg<"one">().match(
       VALUE,
       ryx::on<"First">([](const ryx::Failure<"First", bool>&) { return 0; }));
+#elif defined(WRONG_CONTEXT_TYPE)
+  return ryx::run<"First">(READ).ctx(42).match(
+      VALUE,
+      ryx::on<"First">([](const ryx::Failure<"First", bool>&) { return 0; }));
 #else
 #  error "select a rejection case"
 #endif

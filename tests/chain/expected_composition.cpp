@@ -6,6 +6,7 @@
 #include <expected>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -80,11 +81,14 @@ auto _login(int id, std::string password)
       .ctx("login");
 }
 
-using LookupFailure = ryx::Failure<"LookupFailed", LookupError>;
-using AuthFailure =
-    ryx::Failure<"AuthenticationFailed", AuthError, "invalid credentials">;
-using SessionFailure = ryx::Failure<"SessionFailed", bool>;
-using TokenFailure = ryx::Failure<"TokenFailed", bool>;
+using LookupFailure =
+    ryx::Failure<"LookupFailed", LookupError, "", std::tuple<std::string>>;
+using AuthFailure = ryx::Failure<"AuthenticationFailed", AuthError,
+                                 "invalid credentials", std::tuple<std::string>>;
+using SessionFailure =
+    ryx::Failure<"SessionFailed", bool, "", std::tuple<std::string, std::string>>;
+using TokenFailure =
+    ryx::Failure<"TokenFailed", bool, "", std::tuple<std::string, std::string>>;
 using Outcome = ryx::Result<
     int, std::variant<LookupFailure, AuthFailure, SessionFailure, TokenFailure>>;
 
@@ -111,7 +115,7 @@ void preserves_nested_tags_and_messages_when_transforming_outcomes()
   check(error.tag() == "AuthenticationFailed");
   check(error.msg() == "invalid credentials");
   check(error.cause == AuthError::rejected);
-  check(error.ctx == std::vector<std::string>{"login"});
+  check(error.ctx == std::tuple{"login"});
 
   auto recovered = failure.or_else(
       [](const Outcome::error_type& errors) -> ryx::Result<int, bool> {

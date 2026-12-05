@@ -6,6 +6,7 @@
 #include <expected>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -52,9 +53,11 @@ void described_failure_keeps_layout_and_context()
   const ryx::Result outcome = std::move(plan);
   static_assert(std::same_as<decltype(outcome), const decltype(plan)::Outcome>);
   check(!outcome);
-  const auto& failure = check_alternative<Fault>(outcome.error());
+  const auto& failure =
+      check_alternative<Fault::WithContext<std::tuple<std::string, std::string>>>(
+          outcome.error());
   check(*failure.cause == 42);
-  check(failure.ctx == std::vector<std::string>{"before", "after"});
+  check(failure.ctx == std::tuple{"before", "after"});
 }
 
 } // namespace

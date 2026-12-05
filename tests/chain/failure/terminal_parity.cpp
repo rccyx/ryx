@@ -8,6 +8,7 @@
 #include <memory>
 #include <string>
 #include <system_error>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -15,7 +16,8 @@ namespace {
 
 using Owner = std::unique_ptr<std::errc>;
 using Read = std::expected<int, Owner>;
-using ReadFailure = ryx::Failure<"ReadFailed", Owner, "Cannot read archive">;
+using ReadFailure = ryx::Failure<"ReadFailed", Owner, "Cannot read archive",
+                                 std::tuple<std::string, std::string>>;
 
 Read _unreadable_archive()
 {
@@ -40,8 +42,8 @@ void _check_read_failure(const ReadFailure& failure)
   check(failure.tag() == "ReadFailed");
   check(failure.msg() == "Cannot read archive");
   check(failure.cause && *failure.cause == std::errc::io_error);
-  check(failure.ctx == std::vector<std::string>{"restoring backup",
-                                                "reading archive.2026.tar.gz"});
+  check(failure.ctx ==
+        std::tuple{"restoring backup", "reading archive.2026.tar.gz"});
 }
 
 StartedCoroutine _await_failed_archive(ManualEvent& ready)
