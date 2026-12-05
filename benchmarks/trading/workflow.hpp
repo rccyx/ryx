@@ -8,6 +8,8 @@ namespace bench::trading {
 Outcome manual(Request request);
 Outcome match(Request request);
 Outcome materialized(Request request);
+Outcome native(Request request);
+Outcome manual_tagged(Request request);
 
 } // namespace bench::trading
 

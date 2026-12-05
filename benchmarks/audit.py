@@ -15,8 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 FLAGS = ["-std=c++23", "-O3", "-DNDEBUG", "-fno-exceptions", "-fno-rtti"]
 CXX = shlex.split(os.environ.get("CXX", "c++"))
 WORKLOADS = {"trading": "market", "payments": "order"}
-NAMES = ["manual", "match", "materialized"]
-GROUPS = {"Trading": 4, "Synchronous": 3, "Asynchronous": 3}
+NAMES = ["manual", "match", "materialized", "native", "manual_tagged"]
+GROUPS = {"Trading": 5, "Synchronous": 3, "Asynchronous": 3}
 
 
 @dataclass(frozen=True, order=True)
@@ -36,6 +36,8 @@ class Timing:
     manual: float
     match: float
     materialized: float
+    native: float
+    manual_tagged: float
 
 
 @dataclass
@@ -101,10 +103,10 @@ def _collect(audit: Audit, output: str) -> None:
     for line in output.splitlines():
         fields = line.split(",")
         if fields[0] == "RYX_SAMPLE":
-            _, group, scenario, manual, match, materialized = fields
+            _, group, scenario, *samples = fields
             case = Case(group, scenario)
             audit.measurements[case].timings.append(
-                Timing(float(manual), float(match), float(materialized))
+                Timing(*map(float, samples))
             )
         elif fields[0] == "RYX_ALLOC":
             _, group, scenario, impl, calls, size, count = fields
@@ -116,7 +118,10 @@ def _collect(audit: Audit, output: str) -> None:
 
 def _measure(audit: Audit, iterations: int) -> None:
     for workload in WORKLOADS:
-        _collect(audit, _command([str(audit.directory / workload), str(iterations)]))
+        args = [str(audit.directory / workload), str(iterations)]
+        if workload == "trading":
+            args.append("--batch-only")
+        _collect(audit, _command(args))
 
 
 def _heap(audit: Audit, iterations: int) -> None:
@@ -134,7 +139,7 @@ def _validate(audit: Audit, repeats: int) -> None:
         for measurement in cases:
             if len(measurement.timings) != 5 * repeats:
                 raise ValueError(f"{group}: incomplete timing samples")
-            if set(measurement.heap) != {0, 1, 2}:
+            if set(measurement.heap) != set(range(len(NAMES))):
                 raise ValueError(f"{group}: incomplete allocation measurements")
 
 
@@ -143,7 +148,7 @@ def _deltas(audit: Audit) -> list[Delta]:
     for case, m in audit.measurements.items():
         for index, method in enumerate(NAMES[1:], 1):
             native = [s.manual for s in m.timings]
-            ryx = [s.match if index == 1 else s.materialized for s in m.timings]
+            ryx = [getattr(s, method) for s in m.timings]
             paired = [b - a for a, b in zip(native, ryx, strict=True)]
             rows.append(Delta(case, method, statistics.median(native),
                               statistics.median(ryx), statistics.median(paired),
@@ -154,7 +159,7 @@ def _deltas(audit: Audit) -> list[Delta]:
 
 def _report(audit: Audit) -> None:
     print(f"\n{audit.directory.name}: ranked by paired median overhead")
-    print(f"{'Case':34} {'Method':13} {'C++ ns':>9} {'ryx ns':>9} "
+    print(f"{'Case':34} {'Method':13} {'C++ ns':>9} {'Method ns':>9} "
           f"{'Extra ns':>9} {'Pair range ns':>19} {'Calls':>7} {'Heap B':>8}")
     rows = _deltas(audit)
     for row in rows:
@@ -164,7 +169,7 @@ def _report(audit: Audit) -> None:
               f"{row.calls:+7.2f} {row.bytes:+8.1f}")
     print("Extra ns = median of paired differences. Pair range is observed spread.")
     print("Calls and Heap B are per operation above native C++ (requested bytes).")
-    print("Largest additional heap requests (native / ryx bytes per operation):")
+    print("Largest additional heap requests (native / method bytes per operation):")
     for row in sorted(rows, key=lambda r: r.bytes, reverse=True)[:3]:
         print(f"  {row.case.group}/{row.case.scenario} {row.method}: "
               f"{row.native_heap.bytes:.1f} / {row.ryx_heap.bytes:.1f} B, "

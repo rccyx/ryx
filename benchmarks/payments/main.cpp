@@ -1,4 +1,5 @@
 #include "workflow.hpp"
+#include "timing.hpp"
 
 #ifdef RYX_BENCH_ALLOCATIONS
 #include "allocations.hpp"
@@ -34,10 +35,13 @@ struct Scenario
   std::array<Sample, 4> orders;
 };
 
+constexpr std::array NAMES{"Manual", "RYX match", "RYX result",
+                           "Native monadic", "Manual tagged"};
+
 struct Group
 {
   const char* name;
-  std::array<Workflow, 3> workflows;
+  std::array<Workflow, NAMES.size()> workflows;
 };
 
 constexpr std::array SCENARIOS{
@@ -77,9 +81,11 @@ constexpr std::array SCENARIOS{
 };
 
 constexpr std::array GROUPS{
-    Group{"Synchronous", {bench::manual, bench::match, bench::materialized}},
+    Group{"Synchronous", {bench::manual, bench::match, bench::materialized,
+                            bench::native, bench::manual_tagged}},
     Group{"Asynchronous", {bench::manual_async, bench::match_async,
-                           bench::materialized_async}},
+                           bench::materialized_async, bench::native_async,
+                           bench::manual_tagged_async}},
 };
 
 constexpr std::array EXTRA_CHECKS{
@@ -112,31 +118,31 @@ void _verify_scenario(const Group& group, const Scenario& scenario)
 
 #ifdef RYX_BENCH_ALLOCATIONS
 
-void _measure(const Scenario& scenario, const Group& group)
+void _measure(const Scenario& scenario, const Group& group, std::size_t iterations)
 {
-  std::printf("%-18s", scenario.name);
 #ifdef RYX_BENCH_AUDIT
-  std::array<bench::Allocations, 3> allocated{};
+  std::array<bench::Allocations, NAMES.size()> allocated{};
 #endif
   for (std::size_t i = 0; i < group.workflows.size(); ++i) {
     const auto workflow = group.workflows[i];
     bench::start_allocations();
-    for (const auto& sample : scenario.orders) {
-      _verify(workflow, sample);
+    for (std::size_t order = 0; order < iterations; ++order) {
+      _verify(workflow, scenario.orders[order % scenario.orders.size()]);
     }
     const auto counts = bench::stop_allocations();
 #ifdef RYX_BENCH_AUDIT
     allocated[i] = counts;
 #endif
-    const auto orders = static_cast<double>(scenario.orders.size());
-    std::printf("%10.1f / %-8.1f", static_cast<double>(counts.calls) / orders,
+    const auto orders = static_cast<double>(iterations);
+    std::printf("%-21s %-17s %12.2f %12.2f\n", scenario.name, NAMES[i],
+                static_cast<double>(counts.calls) / orders,
                 static_cast<double>(counts.bytes) / orders);
   }
-  std::puts("");
+
 #ifdef RYX_BENCH_AUDIT
   for (std::size_t i = 0; i < allocated.size(); ++i) {
     std::printf("RYX_ALLOC,%s,%s,%zu,%zu,%zu,%zu\n", group.name, scenario.name,
-                i, allocated[i].calls, allocated[i].bytes, scenario.orders.size());
+                i, allocated[i].calls, allocated[i].bytes, iterations);
   }
 #endif
 }
@@ -191,7 +197,7 @@ void _measure(const Group& group, const Timing& timing)
 {
   const auto& scenario = timing.scenario;
   const Timing warmup{scenario, 1024, _expected_sum(scenario, 1024)};
-  std::array<std::array<double, 5>, 3> samples{};
+  std::array<bench::Samples, NAMES.size()> samples{};
 
   for (const auto workflow : group.workflows) {
     _time(workflow, warmup);
@@ -207,24 +213,20 @@ void _measure(const Group& group, const Timing& timing)
 
 #ifdef RYX_BENCH_AUDIT
   for (std::size_t round = 0; round < samples[0].size(); ++round) {
-    std::printf("RYX_SAMPLE,%s,%s,%.9f,%.9f,%.9f\n", group.name, scenario.name,
-                samples[0][round], samples[1][round], samples[2][round]);
+    std::printf("RYX_SAMPLE,%s,%s", group.name, scenario.name);
+    for (const auto& values : samples) {
+      std::printf(",%.9f", values[round]);
+    }
+    std::puts("");
   }
 #endif
-  std::printf("%-18s", scenario.name);
-  for (auto& values : samples) {
-    std::ranges::sort(values);
+  for (std::size_t i = 0; i < samples.size(); ++i) {
+    bench::timing_row(scenario.name, NAMES[i], samples[i], samples.front(),
+                      samples.back());
   }
-  const auto manual = samples[0][2];
-  std::printf("%12.2f", manual);
-  for (std::size_t i = 1; i < samples.size(); ++i) {
-    const auto measured = samples[i][2];
-    const auto delta = measured - manual;
-    std::printf("%12.2f%+10.2f%+9.1f%%", measured, delta,
-                delta / manual * 100.0);
-  }
-  std::puts("");
 }
+
+#endif
 
 std::size_t _iterations(std::string_view text)
 {
@@ -238,21 +240,19 @@ std::size_t _iterations(std::string_view text)
   return count;
 }
 
-#endif
-
 } // namespace
 
-int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
+int main(int argc, char** argv)
 {
-#ifdef RYX_BENCH_ALLOCATIONS
-  std::puts("\nHeap allocations / requested bytes per order (mean)");
-#else
   const auto iterations = argc == 2 ? _iterations(argv[1]) : DEFAULT_ITERATIONS;
   if (argc > 2 || iterations == 0) {
     std::fputs("usage: ryx-bench [iterations: 1..10000000]\n", stderr);
     return 2;
   }
-  std::printf("Time per order (ns, median of 5 x %zu orders)\n", iterations);
+#ifdef RYX_BENCH_ALLOCATIONS
+  std::puts("\nHeap allocations / requested bytes per order (mean)");
+#else
+  std::printf("Time per order (ns, median of 5 x %zu orders; deltas paired by round)\n", iterations);
 #endif
 
   for (const auto& group : GROUPS) {
@@ -263,17 +263,15 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv)
     }
     std::printf("\n%s\n", group.name);
 #ifdef RYX_BENCH_ALLOCATIONS
-    std::printf("%-18s%21s%21s%21s\n", "Scenario", "Manual", "RYX match",
-                "RYX result");
+    std::printf("%-21s %-17s %12s %12s\n", "Scenario", "Implementation",
+                "Calls/op", "Bytes/op");
 #else
-    std::printf("%-18s%12s%12s%10s%10s%12s%10s%10s\n", "Scenario",
-                "Manual ns", "Match ns", "Delta ns", "Delta %", "Result ns",
-                "Delta ns", "Delta %");
+    bench::timing_header();
 #endif
     for (const auto& scenario : SCENARIOS) {
       _verify_scenario(group, scenario);
 #ifdef RYX_BENCH_ALLOCATIONS
-      _measure(scenario, group);
+      _measure(scenario, group, iterations);
 #else
       _measure(group, Timing{scenario, iterations,
                              _expected_sum(scenario, iterations)});

@@ -12,6 +12,41 @@ namespace bench {
 
 namespace {
 
+template <ryx::FixedString Tag> using Fault = ryx::Failure<Tag, OrderError>;
+using TaggedError = std::variant<Fault<"ParseFailed">, Fault<"ValidationFailed">,
+                                 Fault<"PricingFailed">, Fault<"AuthorizationFailed">>;
+using TaggedReceipt = std::expected<std::uint32_t, TaggedError>;
+
+template <ryx::FixedString Tag> auto _fault(OrderError cause)
+{
+  return std::unexpected(TaggedError(Fault<Tag>{.cause = cause, .ctx = {}}));
+}
+
+std::expected<Quote, TaggedError> _prepare_tagged(Request request)
+{
+  const auto parsed = parse(request);
+  if (!parsed) {
+    return _fault<"ParseFailed">(parsed.error());
+  }
+  const auto validated = validate(*parsed);
+  if (!validated) {
+    return _fault<"ValidationFailed">(validated.error());
+  }
+  auto quoted = price(*validated);
+  if (!quoted) {
+    return _fault<"PricingFailed">(quoted.error());
+  }
+  return *quoted;
+}
+
+TaggedReceipt _tag_authorization(Receipt receipt)
+{
+  if (!receipt) {
+    return _fault<"AuthorizationFailed">(receipt.error());
+  }
+  return *receipt;
+}
+
 std::expected<Quote, OrderError> _prepare_manual(Request request)
 {
   const auto parsed = parse(request);
@@ -64,6 +99,24 @@ ryx::task<Receipt> _manual_async(Request request)
     co_return std::unexpected(quote.error());
   }
   co_return co_await authorize_async(*quote);
+}
+
+ryx::task<Receipt> _native_async(Request request)
+{
+  const auto quote = parse(request).and_then(validate).and_then(price);
+  if (!quote) {
+    co_return std::unexpected(quote.error());
+  }
+  co_return co_await authorize_async(*quote);
+}
+
+ryx::task<TaggedReceipt> _manual_tagged_async(Request request)
+{
+  auto quote = _prepare_tagged(request);
+  if (!quote) {
+    co_return std::unexpected(std::move(quote).error());
+  }
+  co_return _tag_authorization(co_await authorize_async(*quote));
 }
 
 ryx::task<Receipt> _manual_delayed(DelayedRequest request)
@@ -128,6 +181,20 @@ Receipt materialized(Request request)
   return _inspect(outcome);
 }
 
+Receipt native(Request request)
+{
+  return parse(request).and_then(validate).and_then(price).and_then(authorize);
+}
+
+Receipt manual_tagged(Request request)
+{
+  auto quote = _prepare_tagged(request);
+  if (!quote) {
+    return _inspect(TaggedReceipt(std::unexpect, std::move(quote).error()));
+  }
+  return _inspect(_tag_authorization(authorize(*quote)));
+}
+
 Receipt manual_async(Request request)
 {
   return _wait(_manual_async(request));
@@ -142,6 +209,16 @@ Receipt match_async(Request request)
 Receipt materialized_async(Request request)
 {
   return _wait(_prepare_ryx(request).next<"AuthorizationFailed">(authorize_async));
+}
+
+Receipt native_async(Request request)
+{
+  return _wait(_native_async(request));
+}
+
+Receipt manual_tagged_async(Request request)
+{
+  return _wait(_manual_tagged_async(request));
 }
 
 Receipt manual_delayed(DelayedRequest request)

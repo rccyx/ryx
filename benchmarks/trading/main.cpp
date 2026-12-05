@@ -1,4 +1,5 @@
 #include "workflow.hpp"
+#include "timing.hpp"
 
 #ifdef RYX_BENCH_ALLOCATIONS
 #include "allocations.hpp"
@@ -27,7 +28,9 @@ enum class Case
   accepted,
   no_signal,
   malformed,
-  risk_rejected
+  risk_rejected,
+  invalid_instrument,
+  mixed
 };
 
 struct Scenario
@@ -47,12 +50,15 @@ constexpr std::array SCENARIOS{
     Scenario{"no signal", Case::no_signal},
     Scenario{"malformed packet", Case::malformed},
     Scenario{"risk rejected", Case::risk_rejected},
+    Scenario{"mixed feed", Case::mixed},
 };
 
 constexpr std::array IMPLEMENTATIONS{
     Implementation{"Manual", manual},
     Implementation{"RYX match", match},
     Implementation{"RYX result", materialized},
+    Implementation{"Native monadic", native},
+    Implementation{"Manual tagged", manual_tagged},
 };
 
 constexpr Limits LIMITS{
@@ -102,13 +108,43 @@ Feed _feed(const Scenario& scenario, std::size_t count)
     feed.limits.max_quantity = 5;
   }
 
+  if (scenario.kind == Case::mixed) {
+    feed.limits.max_quantity = 8;
+  }
+
+  // Generate the same deterministic outcome sequence for every implementation.
+  std::uint32_t random = 0x45d9f3b;
   for (std::size_t i = 0; i < count; ++i) {
     const auto offset = static_cast<std::uint32_t>(i % 13);
-    const auto ask = (scenario.kind == Case::no_signal ? 130U : 101U) + offset;
-    const auto ask_size = 8U + static_cast<std::uint32_t>(i % 5);
+    auto ask = (scenario.kind == Case::no_signal ? 130U : 101U) + offset;
+    auto ask_size = 8U + static_cast<std::uint32_t>(i % 5);
+    auto kind = scenario.kind;
+    auto symbol = 7U;
+    if (kind == Case::mixed) {
+      random ^= random << 13;
+      random ^= random >> 17;
+      random ^= random << 5;
+      const auto bucket = random % 100;
+      if (bucket < 70) {
+        kind = Case::accepted;
+        ask_size = 8;
+      }
+      else if (bucket < 90) {
+        kind = Case::no_signal;
+        ask = 130U + offset;
+      }
+      else if (bucket < 99) {
+        kind = Case::risk_rejected;
+        ask_size = 10;
+      }
+      else {
+        kind = Case::invalid_instrument;
+        symbol = 8;
+      }
+    }
     const Quote quote{
         .sequence = static_cast<std::uint32_t>(i + 1),
-        .symbol = 7,
+        .symbol = symbol,
         .bid = ask - 1,
         .ask = ask,
         .bid_size = 20,
@@ -116,7 +152,7 @@ Feed _feed(const Scenario& scenario, std::size_t count)
     };
     feed.packets.push_back(encode(quote));
 
-    switch (scenario.kind) {
+    switch (kind) {
       case Case::accepted:
         feed.checksum += _fingerprint(Decision{Order{
             quote.sequence, 7, ask, std::min(ask_size, 10U)}});
@@ -129,8 +165,13 @@ Feed _feed(const Scenario& scenario, std::size_t count)
       case Case::risk_rejected:
         feed.checksum += _fingerprint(std::unexpected(TradeError::risk_limit));
         break;
+      case Case::invalid_instrument:
+        feed.checksum += _fingerprint(std::unexpected(TradeError::invalid_instrument));
+        break;
+      case Case::mixed:
+        std::abort();
     }
-    if (scenario.kind != Case::malformed) {
+    if (kind != Case::malformed && kind != Case::invalid_instrument) {
       feed.final_quote = quote;
     }
   }
@@ -250,8 +291,17 @@ void _tails(const Scenario& scenario, const Feed& feed)
 {
   std::vector<double> samples(feed.packets.size());
   std::printf("\nIndividual events (ns, includes clock reads)\n");
-  std::printf("%-19s%-15s%12s%12s%12s%12s\n", "Scenario", "Implementation",
+  std::printf("%-19s%-17s%12s%12s%12s%12s\n", "Scenario", "Implementation",
               "p50", "p99", "p99.9", "max");
+  for (auto& sample : samples) {
+    const auto start = Clock::now();
+    const auto end = Clock::now();
+    sample = std::chrono::duration<double, std::nano>(end - start).count();
+  }
+  std::ranges::sort(samples);
+  std::printf("%-19s%-17s%12.2f%12.2f%12.2f%12.2f\n", scenario.name, "Clock only",
+              _percentile(samples, 500), _percentile(samples, 990),
+              _percentile(samples, 999), samples.back());
 
   for (const auto& impl : IMPLEMENTATIONS) {
     Observation observed{};
@@ -272,9 +322,9 @@ void _tails(const Scenario& scenario, const Feed& feed)
   }
 }
 
-void _measure(const Scenario& scenario, const Feed& feed)
+void _measure(const Scenario& scenario, const Feed& feed, bool tails)
 {
-  std::array<std::array<double, 5>, IMPLEMENTATIONS.size()> samples{};
+  std::array<bench::Samples, IMPLEMENTATIONS.size()> samples{};
 
   for (const auto& impl : IMPLEMENTATIONS) {
     _batch(impl.run, feed);
@@ -287,25 +337,23 @@ void _measure(const Scenario& scenario, const Feed& feed)
   }
 #ifdef RYX_BENCH_AUDIT
   for (std::size_t round = 0; round < samples[0].size(); ++round) {
-    std::printf("RYX_SAMPLE,Trading,%s,%.9f,%.9f,%.9f\n", scenario.name,
-                samples[0][round], samples[1][round], samples[2][round]);
+    std::printf("RYX_SAMPLE,Trading,%s", scenario.name);
+    for (const auto& values : samples) {
+      std::printf(",%.9f", values[round]);
+    }
+    std::puts("");
   }
 #endif
-  for (auto& values : samples) {
-    std::ranges::sort(values);
-  }
-
-  std::printf("\nBatch timing (median of 5 samples)\n");
-  std::printf("%-19s%-15s%12s%12s%12s%15s\n", "Scenario", "Implementation",
-              "ns/event", "Delta ns", "Delta %", "Events/sec");
-  const auto baseline = samples[0][2];
+  std::printf("\nBatch timing (median of %zu samples; deltas paired by round)\n",
+              bench::SAMPLES);
+  bench::timing_header();
   for (std::size_t i = 0; i < IMPLEMENTATIONS.size(); ++i) {
-    const auto ns = samples[i][2];
-    std::printf("%-19s%-15s%12.2f%+12.2f%+11.2f%%%15.0f\n", scenario.name,
-                IMPLEMENTATIONS[i].name, ns, ns - baseline,
-                (ns - baseline) / baseline * 100.0, 1e9 / ns);
+    bench::timing_row(scenario.name, IMPLEMENTATIONS[i].name, samples[i],
+                      samples.front(), samples.back());
   }
-  _tails(scenario, feed);
+  if (tails) {
+    _tails(scenario, feed);
+  }
 }
 
 #endif
@@ -326,9 +374,11 @@ std::size_t _iterations(std::string_view text)
 
 int main(int argc, char** argv)
 {
-  const auto iterations = argc == 2 ? _iterations(argv[1]) : 500'000;
-  if (argc > 2 || iterations == 0) {
-    std::fputs("usage: ryx-trading [iterations: 1..10000000]\n", stderr);
+  const auto iterations = argc >= 2 ? _iterations(argv[1]) : 500'000;
+  const bool tails = argc == 2 || argc == 1 || (argc == 3 && std::string_view(argv[2]) == "--tails");
+  if (argc > 3 || iterations == 0 ||
+      (argc == 3 && !tails && std::string_view(argv[2]) != "--batch-only")) {
+    std::fputs("usage: ryx-trading [iterations: 1..10000000] [--tails|--batch-only]\n", stderr);
     return 2;
   }
 
@@ -345,6 +395,10 @@ int main(int argc, char** argv)
 #endif
   for (const auto& scenario : SCENARIOS) {
     const auto feed = _feed(scenario, iterations);
+#ifdef RYX_BENCH_ALLOCATIONS
     _measure(scenario, feed);
+#else
+    _measure(scenario, feed, tails);
+#endif
   }
 }
