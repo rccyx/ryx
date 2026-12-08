@@ -1,8 +1,9 @@
 # ryx
 
-A header only error handling library for C++23 built on `std::expected`. If you know Rust, `next` is propagation `?`, `ctx` works like `anyhow` context, and `match` gives you **exhaustive** matching that can return **any type** without exceptions, RTTI, or manual boilerplate enums/classes.
+A header-only error handling library for C++23 built on `std::expected`. If you know Rust, `next` is propagation `?`, `ctx` works like `anyhow` context, and `match` gives you **exhaustive** matching that can return **any type** without requiring exceptions, RTTI, or manual boilerplate enums/classes.
 
-It's built directly on `std::expected` (I'll explain below my issues with it), so your existing functions can keep returning standard `expected<T, E>`, so you keep using `.transform()`, `.and_then()`, `.or_else()`, `.transform_error()`, `.value()`, etc anywhere in the codebase:
+
+It allows existing functions keep returning standard std::expected<T, E> (I'll explain below my issues with it) while the compiler automatically synthesizes the combined failure contract from the pipeline itself. You can keep using `.transform()`, `.and_then()`, `.or_else()`, `.transform_error()`, `.value()`, etc anywhere in the codebase:
 
 ```cpp
 // The first stage returns std::expected<std::string, DbError>. The second receives the email string.
@@ -14,17 +15,17 @@ return ryx::run<"UserLookupFailed">([] {
 .next<"EmailFailed">(send_email);
 ```
 
-When you plug those functions into a workflow,  chains step with different error types into one lazy pipeline with distinct error types.
+When you plug those functions into a workflow, ryx chains steps with different error types into one lazy pipeline.
 
-The first failure short-circuits everything after it and arrives tagged (i.e: `<"NetworkFailedDatabaseRead">`) with the exact step that produced it. 
+The first failure short-circuits everything after it and arrives tagged (e.g. `<"NetworkFailedDatabaseRead">`) with the exact step that produced it.
 
-It builds the combined error union automatically at compile time and forces you to **handle every single failure** tag when you consume the chain. `.match()` forces you to handle the success payload and every single tag from every nested layer in one place. If a teammate adds a new fallible step three layers deep, every caller's `.match()` stops compiling until that new failure mode is explicitly handled.
+It builds the combined error union automatically at compile time. `.match()` forces you to **handle every single failure** tag from every nested layer, together with the success payload, in one place. If a teammate adds a new fallible (i.e: `.next<"CacheFailed">(...)`) step three layers deep, every caller's `.match()` stops compiling until that new failure mode is explicitly handled.
 
-Tags are unique ad-hoc error types created on demand, so you **never have to write boilerplate enums/classes or throw exceptions.** Each tag is unique, so each error is unique, regardless of nesting.
+Tags are unique ad-hoc error types created on demand, so you **never have to write boilerplate enums/classes or throw exceptions** just to identify and propagate the failures of a workflow. Each tag is unique within the composed chain, regardless of nesting.
 
-Nothing executes when you chain .next() calls, the compiler just nests template structs (Stage<Stage<Start, Op1>, Op2>).
+No stage executes when you chain `.next()` calls. The compiler nests template structs (`Stage<Stage<Start, Op1>, Op2>`).
 
-Every step takes the previous step's success value, returns a `std::expected<T, E>` (or `ryx::Result<T, E>`), and gets a compile-time string tag (<"ReadFailed">). 
+Every tagged step takes the previous step's success value (or no arguments after void), returns a `std::expected<T, E>` or `ryx::Result<T, E>` directly or through a task, and gets a compile-time string tag (`<"ReadFailed">`).
 
 For example:
 
@@ -39,7 +40,7 @@ auto authenticate(std::string_view header) {
     return ryx::run<"OAuthInvalid">([header] { return verify_oauth(header); })
         .msg<"OAuth token rejected">() // this message is for the user
         .next<"UserLoadFailed">(load_user) // receives Token, auto-promotes chain to async
-        .ctx("authenticating user"); // this is for devs (accepts anything, not just text)
+        .ctx("authenticating user"); // this is for devs (typed context, not limited to text)
 }
 
 ryx::task<int> handle_order(OrderReq req) {
@@ -56,24 +57,26 @@ ryx::task<int> handle_order(OrderReq req) {
         ryx::on<"OAuthInvalid">([](const auto&) { return 401; }),
         ryx::on<"UserLoadFailed">([](const auto&) { return 503; }),
         ryx::on<"ExecuteFailed">([](const auto& err) {
-            // err.cause is OrderError, err.msg() is compile-time, err.ctx has {"placing order", ...}
+            // err.cause is OrderError; err.msg() is static; err.ctx is an owned tuple
             return err.cause == OrderError::insufficient_funds ? 402 : 422;
         })
     );
 }
 ```
 
-Every chain **preserves the full causal trace regardless of nesting depth**, complete with **context breadcrumbs.**
+Every chain **preserves the original typed cause regardless of nesting depth**, complete with **context breadcrumbs** from its active parent and child scopes.
 
-Only when a step actually fails does the lib walk those pointers and allocate a `std::vector<std::string>` trace, so they're free till something goes south.
+Context can be a request ID, an error code, a source location, a string or an entire struct (anything). Only when a step actually fails does the library assemble the active context into an owned, heterogeneous `std::tuple`. A context-free failure has an empty tuple that requires no diagnostic allocation or additional payload storage for the small scalar causes used in the benchmarks.
 
-**Matching** is checked at **compile time:** a missing arm, misspelled tag, or duplicates fails the build. Sync functions and coroutines compose in the same chain seamlessly, meaning **sync upgrades on async auto if any link in the chain is async.**
+**Matching** is checked at **compile time:** a missing arm, misspelled tag, or duplicates fails the build.
 
-The chain compiles down to flat conditional jumps (`if (!res) goto error;`) with zero allocations and 1-byte stack footprint. If any step or match arm returns a `ryx::task<T>`, the entire chain promotes into a single flattened coroutine frame.
+Sync functions and coroutines compose in the same chain seamlessly, meaning **sync upgrades on async auto if any link in the chain is async.**
 
-Extremely, and I mean extremely high perf. Almost no overhead, bare metal (single digit nanoseconds): 
+The synchronous executor uses ordinary typed calls and branches (`if (!res) ...`). A context-free chain of stateless lambdas can occupy a single byte; the optimizer can inline the entire execution into the caller. The synchronous benchmark workflows make zero heap allocations. If any stage or match arm returns a `ryx::task<T>`, the chain promotes into one flattened executor coroutine, the actual asynchronous operations still own their task frames.
 
-A full trading workflow (decode a binary quote, validate it, update the order book, and run a risk check) executes in `24.04 ns` per event (`41.59 million` events per second on a single thread), adding just **`1.81 ns` of overhead over hand-written `std::expected`.**
+Extremely, and I mean extremely high perf. Bare-metal execution with single-digit nanoseconds of measured overhead:
+
+A full in-memory trading workflow in bench (decode a binary quote, validate it, update the order book and run a risk check) executes in `25.04 ns` per accepted event (`39.94 million` events per second on a single thread), adding **`3.36 ns` over hand-written `std::expected` checks and just `0.28 ns` over the equivalent hand-written tagged failure representation.** Those are medians of measured batch averages from the reference GCC 16.1 run on an Intel Core i7-1255U.
 
 I'll break down below how this perf is achieved, going more into how the library works under the hood.
 
@@ -172,19 +175,19 @@ int client_status(std::string_view path)
   } catch (const std::exception& e) {
     // which step failed? what was the cause? what was the application doing?
     // every layer that logs and rethrows adds another report of the same failure
-    // a new exception type that nobody catches terminates the process
+    // an exception outside this hierarchy escapes this handler
     return 1;
   }
 }
 ```
 
-Catching specific types works until a dependency throws a new one.
+Catching specific types handles the known failure set. A dependency can introduce a new exception without changing the signature or forcing its callers to revisit their handlers.
 
-**Tags.** `<"ReadFailed">` is a tag. It names the step that can fail and is written inline, so it needs no class, enum or declaration. Two steps can return the same error type and the tag still tells you which one failed. Rust makes you declare an error enum and write a `map_err` at every call to get exhaustive matching. Ryx needs neither, and the compiler builds the failure type from your tags.
+**Tags.** `<"ReadFailed">` is a tag. It names the step that can fail and is written inline, so it needs no class, enum or declaration. Two steps can return the same error type and the tag still tells you which one failed. In Rust, composing heterogeneous errors into a typed, exhaustive result calls for a common error type and conversions into it. Ryx generates that failure type directly from your tags.
 
-**Exhaustive.** `.match()` takes a success handler and one `ryx::on<"Tag">` handler for every tag in the chain, nested chains included, in any order. A tag with no handler, a handler for a tag that isn't in the chain (a typo included) and a tag declared twice are compile errors. Adding a step to a chain later breaks every match over it at compile time until the new failure is handled.
+**Exhaustive.** `.match()` takes a success handler and one `ryx::on<"Tag">` handler for every tag in the chain, nested chains included, in any order. A tag with no handler, a handler for a tag that isn't in the chain (a typo included) and a tag declared twice are compile errors. Adding a new tagged step to a chain later breaks every exhaustive match over it at compile time until the new failure is handled.
 
-I have problems with exceptions and with `std::expected`, and I break both down in [Why I made this](#why-i-made-this). That's my thesis on error handling. Read it.
+I have problems with exceptions and with `std::expected`, and I break both down in [Why I made this](#why-i-made-this). 
 
 ## Table of contents
 
@@ -193,6 +196,8 @@ I have problems with exceptions and with `std::expected`, and I break both down 
   - [Exceptions](#exceptions)
   - [Existing approaches](#existing-approaches)
   - [std::expected](#stdexpected)
+  - [Where the contract lives](#where-the-contract-lives)
+  - [Why laziness is part of the API](#why-laziness-is-part-of-the-api)
 - [Installation](#installation)
 - [API at a glance](#api-at-a-glance)
   - [Rust equivalents](#rust-equivalents)
@@ -233,6 +238,19 @@ I have problems with exceptions and with `std::expected`, and I break both down 
   - [Moving values through stages](#moving-values-through-stages)
   - [Cancellation and destruction](#cancellation-and-destruction)
   - [Captures and asynchronous creation](#captures-and-asynchronous-creation)
+- [Putting it together](#putting-it-together)
+  - [A complete executable: reading a port](#a-complete-executable-reading-a-port)
+  - [Building reusable workflows](#building-reusable-workflows)
+  - [Using structured diagnostics](#using-structured-diagnostics)
+  - [Retrying an operation](#retrying-an-operation)
+  - [Recovery versus propagation](#recovery-versus-propagation)
+  - [Side effects and transactions](#side-effects-and-transactions)
+  - [Asynchronous orchestration](#asynchronous-orchestration)
+  - [Returning stable errors to another component](#returning-stable-errors-to-another-component)
+- [API reference](#api-reference)
+  - [Chain operations](#chain-operations)
+  - [Result operations](#result-operations)
+  - [Failure and task operations](#failure-and-task-operations)
 - [Design boundaries](#design-boundaries)
 - [Compile-time guarantees](#compile-time-guarantees)
 - [How it works](#how-it-works)
@@ -267,20 +285,22 @@ I have problems with exceptions and with `std::expected`, and I break both down 
   - [Test harness](#test-harness)
   - [Integration tests](#integration-tests)
 - [Performance](#performance)
+  - [What is actually being measured?](#what-is-actually-being-measured)
   - [Trading](#trading)
   - [Payments](#payments)
-  - [Simulated service latency](#simulated-service-latency)
-  - [Reading the numbers](#reading-the-numbers)
-  - [What is actually being measured?](#what-is-actually-being-measured)
   - [Absolute and relative overhead](#absolute-and-relative-overhead)
   - [Translating the numbers into CPU budget](#translating-the-numbers-into-cpu-budget)
   - [Batch latency versus individual latency](#batch-latency-versus-individual-latency)
   - [Why direct match can cost less than a materialized result](#why-direct-match-can-cost-less-than-a-materialized-result)
   - [Coroutine allocations](#coroutine-allocations)
-  - [Service delay experiment](#service-delay-experiment)
+  - [Simulated service latency](#simulated-service-latency)
+  - [Context benchmark](#context-benchmark)
+  - [Async terminal storage](#async-terminal-storage)
   - [What contributes to the remaining overhead?](#what-contributes-to-the-remaining-overhead)
   - [Inspecting optimized machine code](#inspecting-optimized-machine-code)
   - [Object layout experiment](#object-layout-experiment)
+  - [Reproducing the measurements](#reproducing-the-measurements)
+- [License](#license)
 
 ## Why I made this
 
@@ -300,13 +320,13 @@ There is also the cost of throwing: finding a handler and unwinding the stack. F
 
 There are already several good approaches to explicit error handling in C++.
 
-Abseil's `Status` and `StatusOr<T>` establish a common status representation for APIs. That's useful when a system wants a shared error vocabulary across components.
+Abseil's `Status` and `StatusOr<T>` establish a common status representation for APIs. That's good when a system wants a shared error vocabulary across components.
 
 Boost.Outcome provides typed results and TRY macros for propagating failures without writing an explicit check and early return at every step.
 
 Plain expected also gives me a solid value/error representation without relying on a separate library.
 
-I wanted to retain the standard result types of the individual operations and derive a new, exhaustive failure contract for each composed workflow. The composition boundary, including the origin of each failure and its active diagnostic context, is the part ryx addresses.
+The thing is, I wanted to retain the standard result types of the individual operations and derive a new, exhaustive failure contract for each composed workflow. The composition boundary, including the origin of each failure and its active diagnostic context, is the part this library addresses.
 
 ### std::expected
 
@@ -316,7 +336,7 @@ C++23 finally gives me a standard way to return those values.
 std::expected<Config, JsonError> parse_config(std::string_view text);
 ```
 
-The signature tells me what error to expect. I get standard operations to transform a value, recover from a failure or compose another expected.
+The signature tells me what error to expect. I get standard operations to transform a value, recover from a failure, compose another expected; and so on.
 
 My problem starts at composition. If reading the file returns `IoError`, parsing it returns `JsonError`, and connecting returns `NetError`, I have to invent a `StartupError` type, decide how to distinguish its alternatives and translate every error into it.
 
@@ -327,6 +347,40 @@ Even if all the functions return `std::error_code`, the operation matters. A per
 I wanted to keep `std::expected` as the result type of individual functions and have the compiler derive the workflow's failure contract directly from the calls that make up the workflow.
 
 That's why ryx exists.
+
+### Where the contract lives
+
+Consider a function that reads a file and returns `std::expected<std::string, IoError>`. The I/O failure type is a sensible contract for that function. The function knows which OS operation failed and what error it returned. It has no way of knowing whether its caller was opening a database configuration, reading a TLS certificate or importing a document.
+
+If I make the I/O function return a giant application-wide error enum, every new consumer brings its own vocabulary into that low-level component. If I make it return `std::string`, the code that receives an error has to reconstruct the distinction between a missing file and a permission failure from text.
+
+I want to keep the small, meaningful error type at the operation. The workflow is where I can identify which call failed:
+
+```cpp
+auto initialize_tls()
+{
+  return ryx::run<"CertificateReadFailed">(read_certificate)
+      .next<"CertificateParseFailed">(parse_certificate)
+      .next<"PrivateKeyReadFailed">(read_private_key_for_certificate)
+      .next<"PrivateKeyParseFailed">(parse_private_key);
+}
+```
+
+The two reads can return the same I/O type. A failure opening the private key must still be distinguishable from a certificate-read failure. A certificate parser also has no reason to return anything from the filesystem error taxonomy.
+
+A tag identifies the operation in the larger expression; its cause remains the low-level error. The terminal decides whether the failure means a retry, a public status, a log entry or an early return to another component.
+
+The boundary with the information to make that decision receives the whole typed failure, including the original cause.
+
+An application can expose that complete failure contract across an internal composition boundary. A stable external API can use a match to deliberately translate it into a smaller public error type. Both stay type-checked. That freedom was a central requirement for me: a library that composes errors ought to let the architect choose where the error abstraction boundary belongs.
+
+### Why laziness is part of the API
+
+If a chain executed each operation when I appended it, composition would already have lost the point at which an enclosing workflow needs to install its context and handlers. A child chain would have to execute before the parent knew whether the child was reached.
+
+With a lazy chain, I can return a reusable operation description from an ordinary function. The parent may extend its context, add another stage or choose an async terminal. Execution begins at the terminal. The same rule allows a synchronous validation failure to prevent even the creation of a later authorization coroutine.
+
+This also keeps the control flow legible. I can inspect a function returning a chain and see its sequence and error vocabulary without reading through a series of early-return conversions. In a debugger or profiler the implementation still consists of ordinary typed C++ functions and branches.
 
 ## Installation
 
@@ -345,6 +399,17 @@ target_link_libraries(my_app PRIVATE ryx::ryx)
 
 Supports both exception-enabled builds and `-fno-exceptions -fno-rtti`.
 
+For an installed CMake package:
+
+```cmake
+find_package(ryx CONFIG REQUIRED)
+target_link_libraries(my_app PRIVATE ryx::ryx)
+```
+
+The interface target requests C++23 and exposes the include directory. It doesn't impose the repository's standalone warning, sanitizer, exception or RTTI settings on your application. There is no shared library or runtime service to install. The compiler needs language support for explicit object parameters, class-type non-type template parameters and coroutines, plus a standard library with C++23 expected monadic operations.
+
+The source is licensed under [Apache 2.0](LICENSE).
+
 ## API at a glance
 
 | API | Purpose |
@@ -353,7 +418,7 @@ Supports both exception-enabled builds and `-fno-exceptions -fno-rtti`.
 | `.next<"Tag">(fn)` | Pass the previous success value into another fallible operation. |
 | `.next(fn)` | Compose another chain, merging its failure contract. |
 | `.msg<"Text">()` | Attach a compile-time message to the latest tagged operation. |
-| `.ctx(text)` | Attach context to the whole chain. |
+| `.ctx(value)` | Attach owned typed context to the whole chain. |
 | `.match(ok, errors...)` | Execute and exhaustively handle the outcome. |
 | `ryx::on<"Tag">(fn)` | Handle the failure associated with a tag. |
 | `ryx::Result<T, E>` | An expected-backed result type. |
@@ -364,7 +429,6 @@ Supports both exception-enabled builds and `-fno-exceptions -fno-rtti`.
 The first callable takes no arguments. Subsequent callables receive the previous success value as an lvalue. If the previous operation succeeds with `void`, the next callable takes no arguments.
 
 A tagged operation must return `std::expected<T, E>`, `ryx::Result<T, E>`, or a `ryx::task` wrapping either. An untagged `.next(fn)` requires a callable returning a child chain.
-
 
 ### Rust equivalents
 
@@ -381,7 +445,7 @@ I use Rust's terminology because it explains several of the design choices fairl
 | `and_then` | `.and_then(fn)` | On a result, the error type remains the same. |
 | `or_else` | `.or_else(fn)` | The value type remains the same. |
 | Error enum | Tags and generated failure variant | The chain derives the union from its stages. |
-| `anyhow::Context` | `.ctx(text)` | Owned text identifying the active workflow scopes. |
+| `anyhow::Context` | `.ctx(value)` | Owned typed fields from the active workflow scopes. |
 | `match` | `.match(ok, ryx::on<"Tag">(...), ...)` | Compile-time coverage of declared failure tags. |
 | `async fn` | `ryx::task<T>` | Lazy, owning C++ coroutine task. |
 | `.await` | `co_await` | The entire pipeline becomes awaitable when necessary. |
@@ -547,7 +611,7 @@ ryx::Result outcome = std::move(plan);
 
 The distinction between evaluating a C++ argument and executing the stage is important. In the example above, reading happens inside the lambda, when the chain executes.
 
-If I write `make_reader(path)` as the argument to `ryx::run`, that factory is evaluated when constructing the chain. Likewise, capture initialization and `.ctx()` string copying happen while building the plan.
+If I write `make_reader(path)` as the argument to `ryx::run`, that factory is evaluated when constructing the chain. Likewise, capture initialization and `.ctx()` field ownership happen while building the plan.
 
 Here is an example that demonstrates the difference:
 
@@ -597,7 +661,6 @@ auto flow = ryx::run<"OrderFailed">(parse_order)
 That operation has one tag and the error type declared by `price`. If bulk pricing and regular pricing need independently identifiable failure causes, I can model those causes in the error type itself or define separate workflows.
 
 ryx does not have a runtime graph builder or conditional stage registry. The stage sequence and declared failure set are known to the compiler.
-
 
 ## Working with std::expected
 
@@ -676,8 +739,7 @@ auto native = std::move(result).and_then(
     });
 ```
 
-The result's monadic operations follow expected semantics. The chain's `.next<"Tag">()` permits different error types at different stages.
-
+The result's monadic operations follow expected semantics. The chain's `.next<"Tag">(fn)` permits different error types at different stages.
 
 ### Access and fallback semantics
 
@@ -884,7 +946,6 @@ A chain can consume that function next to one using `ryx::Result`. I don't need 
 
 One distinction matters: native expected's own monadic constraints remain the standard library's constraints. A native `.and_then()` expects another native expected. ryx's result wrapper explicitly supports either result type in its `.and_then()` and `.or_else()`.
 
-
 ## Tags, messages and context
 
 Each failure is an ordinary C++ object with a precisely defined type.
@@ -898,7 +959,7 @@ ryx::Failure<"ReadFailed", IoError, "Unable to read configuration">
 | `failure.tag()` | The identity of the failed operation. |
 | `failure.msg()` | The optional compile-time message. |
 | `failure.cause` | The original typed cause returned by the stage. |
-| `failure.ctx` | Owned context breadcrumbs as `std::vector<std::string>`. |
+| `failure.ctx` | Owned heterogeneous tuple of the active context fields; `std::tuple<>` when absent. |
 
 ### Tags
 
@@ -927,11 +988,65 @@ ryx::run<"ReadFailed">(read_settings)
 
 A message belongs to the latest tagged operation, takes no per-instance storage and is available as a static string view.
 
-Each operation accepts one non-empty message. A child chain already has its own tags and messages, so attaching a message directly to an untagged child is rejected.
+Each operation accepts at most one message. An explicit message must be non-empty. A child chain already has its own tags and messages, so attaching a message directly to an untagged child is rejected.
 
 ### Context
 
-Context belongs to the entire chain. The position of `.ctx()` between stages doesn't limit it to the preceding stage.
+An error message is static. Context describes the actual invocation of the workflow. I can use a single compiled operation to handle a thousand different requests and attach the details of each request at its entry point.
+
+```cpp
+struct RequestMetadata
+{
+  std::uint64_t id;
+};
+
+struct RetryMetadata
+{
+  int attempt;
+};
+
+auto load_invoice(std::uint64_t id, int attempt)
+{
+  return ryx::run<"InvoiceReadFailed">([id] {
+        return read_invoice(id);
+      })
+      .msg<"Could not load invoice">()
+      .ctx("loading invoice")
+      .ctx(RequestMetadata{id})
+      .ctx(RetryMetadata{attempt})
+      .ctx(std::source_location::current());
+}
+```
+
+The failure's context type is inferred as:
+
+```cpp
+std::tuple<
+    std::string,
+    RequestMetadata,
+    RetryMetadata,
+    std::source_location>
+```
+
+There is no text conversion for the numeric ID or the source location. The handler receives the objects themselves.
+
+```cpp
+ryx::on<"InvoiceReadFailed">([](const auto& failure) {
+  const auto& [operation, request, retry, source] = failure.ctx;
+
+  std::println("{} [{}]", failure.msg(), failure.tag());
+  std::println("operation: {}", operation);
+  std::println("request_id: {}", request.id);
+  std::println("attempt: {}", retry.attempt);
+  std::println("source: {}:{}", source.file_name(), source.line());
+
+  return 503;
+})
+```
+
+#### Scope
+
+Context belongs to the chain on which it is declared. The position of a `.ctx()` call between stages doesn't limit it to the preceding stage.
 
 ```cpp
 auto config(std::string_view path)
@@ -944,24 +1059,135 @@ auto config(std::string_view path)
 }
 ```
 
-If either operation fails, both context entries are available in the failure.
+Both failures receive `std::tuple<std::string, std::string>`. The first entry is the action and the second is the filename. If a child chain needs additional context, attach it inside the child.
 
-`.ctx()` accepts a `std::string_view` and copies its text into owned storage. Runtime values such as request IDs, filenames or order IDs can be formatted into text before passing them in.
+```cpp
+auto read_settings_chain(std::string path)
+{
+  return ryx::run<"ReadSettingsFailed">([path] {
+        return read_file(path);
+      })
+      .ctx(std::move(path));
+}
 
-> [!NOTE]
-> Owning runtime context can allocate during chain construction, even on success. The executor only collects the complete failure trace when an operation fails. A chain without context stores no context payload.
+auto startup(std::string path)
+{
+  return ryx::run<"InitializeFailed">(initialize)
+      .next([path = std::move(path)] {
+        return read_settings_chain(path);
+      })
+      .next<"ParseSettingsFailed">(parse_port)
+      .ctx("starting client");
+}
+```
+
+| Failure | Context |
+|---|---|
+| `InitializeFailed` | `("starting client")` |
+| `ReadSettingsFailed` | `("starting client", path)` |
+| `ParseSettingsFailed` | `("starting client")` |
+
+After the read child finishes successfully, its context is no longer part of the diagnostic scope of the subsequent parse operation.
+
+If I need the path on every failure, I attach it to the startup chain instead. Context placement is an architectural decision about which operation owns a piece of diagnostic information.
+
+#### Ownership and supported field types
+
+Ordinary context values are decayed and stored by value. Lvalues are copied when the field type permits copying. Rvalues can transfer ownership into the chain. Text is treated specially to preserve the characters even if the original buffer disappears.
+
+| Expression | Field in the public failure |
+|---|---|
+| `.ctx("starting client")` | `std::string` |
+| `.ctx(std::string_view(path))` | `std::string` |
+| `.ctx(path)` where `path` is a string | `std::string` |
+| `.ctx(42)` | `int` |
+| `.ctx(RequestMetadata{17})` | `RequestMetadata` |
+| `.ctx(std::make_error_code(std::errc::io_error))` | `std::error_code` |
+| `.ctx(std::source_location::current())` | `std::source_location` |
+| `.ctx(std::move(owner))` | The decayed owner type |
+| `.ctx(std::ref(object))` | `std::reference_wrapper<T>` |
+| `.ctx(std::move(fields))` where `fields` is a vector | The vector type as one tuple field |
+
+The type must support the construction and movement required by the chain. A pointer or reference wrapper owns its own value, but the referred-to object remains the application's responsibility. A null or unterminated C-string pointer is not valid text input.
+
+```cpp
+std::string operation = "original";
+auto pending = ryx::run<"LookupFailed">(lookup)
+    .ctx(std::string_view(operation));
+
+operation.clear();
+
+// LookupFailed still contains the original string if the operation fails.
+ryx::Result result = std::move(pending);
+```
+
+Character arrays up to 64 bytes, including any terminator, are snapshotted inline. Their owning failure strings are constructed only if the workflow fails. Text supplied as a pointer, string view or larger character array is converted to owned string storage during construction.
+
+A string literal of 48 characters can therefore be captured without allocating a string on success. The length of a runtime string and the storage requirements of arbitrary fields still determine whether building a plan allocates.
+
+#### Accessing fields
+
+Use the tuple interface. A structured binding is convenient for a handler with a known context contract. A shared handler can use `std::apply` to reach every field.
+
+```cpp
+const auto& request = std::get<1>(failure.ctx);
+const auto& source = std::get<3>(failure.ctx);
+```
+
+`std::get<T>` works if T occurs exactly once. Two context fields of identical type are perfectly valid; identify those fields by index.
+
+```cpp
+auto plan = ryx::run<"Failed">(operation)
+    .ctx("request")
+    .ctx("storage");
+```
+
+Both strings remain in order. The type is `std::tuple<std::string, std::string>`.
+
+The context itself participates in the failure type:
+
+```cpp
+using Context = std::tuple<std::string, RequestMetadata>;
+using Fault =
+    ryx::Failure<"InvoiceReadFailed", InvoiceError,
+                 "Could not load invoice", Context>;
+```
+
+I can name that exact type for a specific handler, or use `const auto&` for a callback shared across scopes. Adding a parent context changes the type of each failure exposed to the parent terminal, which is why generic handlers are useful when a child is reused.
+
+#### Dynamic breadcrumbs
+
+A chain's context arity is fixed in its type. A runtime-sized collection of diagnostic fields belongs in a collection attached as one context value.
+
+```cpp
+std::vector<std::string> visited_nodes = collect_visited_nodes();
+
+auto plan = ryx::run<"TraversalFailed">(traverse)
+    .ctx(std::move(visited_nodes))
+    .ctx("resolving dependency graph");
+```
+
+The first element of the failure's tuple is the vector, and the second is the string. The context implementation does not build thousands of template stages from runtime data. It supports a single vector containing thousands of elements, and can transfer that vector's storage into the failure.
+
+#### Cost
+
+Context-free failure objects have an empty tuple member declared with `[[no_unique_address]]`. The structured-context test statically verifies that a failure with an `std::errc` cause has the same size as the cause itself and remains trivially destructible.
+
+A chain with context has to own its fields. On the failure path the executor constructs the public context tuple once, moving owned fields from the active scopes into it. The synchronous success path does not construct that failure tuple at all. A context field such as a dynamically allocated string or a captured stack trace can incur its own cost before execution starts.
+
+I keep context out of an extremely tight loop unless I need it there. A service handling requests has an entirely different latency and diagnostic budget. Its request ID and source location can be more useful than an extra integer status printed at every layer.
 
 ### Rendering a failure
 
-I leave diagnostics to the application. With `std::errc` as the cause:
+ryx leaves the format and destination of diagnostics to the application. A text-only failure is straightforward to render:
 
 ```cpp
 auto report = [](const auto& failure) {
   std::println("{} [{}]", failure.msg(), failure.tag());
 
-  for (const auto& context : failure.ctx) {
-    std::println("  context: {}", context);
-  }
+  std::apply([](const auto&... fields) {
+    (std::println("  context: {}", fields), ...);
+  }, failure.ctx);
 
   std::println("  cause: {}",
       std::make_error_code(failure.cause).message());
@@ -970,8 +1196,9 @@ auto report = [](const auto& failure) {
 };
 ```
 
-The same information can be returned to an HTTP client or sent as structured telemetry. A handler can inspect the typed cause to determine whether a failure should be retried, reported, or translated into an application response.
+This particular renderer expects formattable context fields and an `std::errc` cause. A structured renderer can overload an emitter for the actual field types, as shown in [Using structured diagnostics](#using-structured-diagnostics). That gives a request ID its numeric representation instead of converting it to a sentence before propagating the failure.
 
+A message is optional; `failure.msg()` is an empty string view when none was specified. A logging adapter can fall back to the tag or to the application's domain error description.
 
 ### Typed causes and causal chains
 
@@ -1054,7 +1281,7 @@ QueryError
       port: 5432
 ```
 
-The workflow adds its own diagnostic information:
+The workflow adds its own diagnostic information, which a boundary renderer can print as:
 
 ```text
 QueryFailed
@@ -1070,7 +1297,7 @@ I can render both at the boundary without logging the same failure once per laye
 
 ### Choosing what to report
 
-The optional message is defined per operation and can be used for user-facing display when appropriate. Context is diagnostic text and may contain sensitive information.
+The optional message is defined per operation and can be used for user-facing display when appropriate. Context contains application diagnostics and may include sensitive information.
 
 For an HTTP service, I would normally return a stable application error code and a safe message, while recording the typed cause and relevant context in internal telemetry.
 
@@ -1085,7 +1312,7 @@ ryx::on<"UserLoadFailed">([](const auto& failure) {
 })
 ```
 
-The library doesn't assign severity, redact secrets or automatically emit logs. Keep credentials, raw authorization headers and other sensitive input out of context strings.
+The library doesn't assign severity, redact secrets or automatically emit logs. Keep credentials, raw authorization headers and other sensitive input out of context fields.
 
 ### Explicit recovery at the boundary
 
@@ -1110,11 +1337,12 @@ A match can also return an expected with an application-defined error when its c
 
 ### Exhaustive handler design
 
-The handler for a tag receives the precise `Failure<Tag, E, Message>` type. It can be declared explicitly:
+The handler for a tag receives the precise `Failure<Tag, E, Message, Context>` type, including the tuple of context fields active at the failing stage. It can be declared explicitly:
 
 ```cpp
 using ReadFault =
-    ryx::Failure<"ReadFailed", IoError, "Unable to read configuration">;
+    ryx::Failure<"ReadFailed", IoError, "Unable to read configuration",
+                 std::tuple<std::string>>;
 
 auto on_read = [](const ReadFault& failure) {
   return failure.cause == IoError::permission_denied ? 403 : 404;
@@ -1135,7 +1363,6 @@ auto status = config_port(path).match(
 This example assumes `report` accepts both failure types and returns int. Handler order has no effect on dispatch.
 
 There is no wildcard arm that silently absorbs every new tag. A shared generic callback can handle multiple tags, but I must explicitly list each tag using `ryx::on<"Tag">`. If I add a fallible stage later, I have to decide whether its error belongs in the shared handler or needs a new response.
-
 
 ## Composition and propagation
 
@@ -1258,8 +1485,10 @@ Class template argument deduction produces the combined error type:
 using ConfigOutcome = ryx::Result<
     int,
     std::variant<
-        ryx::Failure<"ReadFailed", IoError, "Unable to read configuration">,
-        ryx::Failure<"ParseFailed", JsonError>>>;
+        ryx::Failure<"ReadFailed", IoError, "Unable to read configuration",
+                     std::tuple<std::string>>,
+        ryx::Failure<"ParseFailed", JsonError, "",
+                     std::tuple<std::string>>>>;
 ```
 
 I can return the chain from a function declaring that outcome:
@@ -1312,10 +1541,9 @@ If an exception escapes a callback, it propagates normally. A synchronous termin
 - Chains own their callables by value. Anything captured by reference or through a view must remain alive until the chain finishes.
 - Intermediate values and failure objects stay alive through their consumers, including asynchronous handlers across suspension.
 - If a handler returns something borrowing from an intermediate value, give that output independent ownership before using it outside the chain.
-- Context owns its copied strings.
+- Context owns text and decayed values; explicitly borrowed fields such as reference wrappers still require a valid referent.
 - Tasks are move-only and consumed once. Await a named task with `co_await std::move(task)`.
 - Operations completed before a failure are not rolled back. Use RAII or explicit compensation where required.
-
 
 ### Borrowing from an earlier result
 
@@ -1395,6 +1623,536 @@ auto config_for(std::string path)
 
 The callable owns the path. If the callback instead captured a reference to the function's local parameter, returning the lazy chain would leave a dangling reference.
 
+## Putting it together
+
+### A complete executable: reading a port
+
+The library is small enough to demonstrate its entire synchronous contract with a real program. This example consumes a configuration file containing a port number, distinguishes a filesystem failure from a formatting or range error, and reports the operation that failed.
+
+The domain functions return native expected. They don't include any ryx types.
+
+```cpp
+#include <ryx/ryx.hpp>
+
+#include <charconv>
+#include <cstdio>
+#include <expected>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <tuple>
+#include <utility>
+
+enum class FileError
+{
+  open_failed,
+  read_failed
+};
+
+enum class PortError
+{
+  invalid_number,
+  out_of_range
+};
+
+std::expected<std::string, FileError> read_file(const std::string& path)
+{
+  std::ifstream input(path);
+
+  if (!input) {
+    return std::unexpected(FileError::open_failed);
+  }
+
+  std::string text((std::istreambuf_iterator<char>(input)), {});
+
+  if (input.bad()) {
+    return std::unexpected(FileError::read_failed);
+  }
+
+  return text;
+}
+
+std::expected<int, PortError> parse_port(std::string_view text)
+{
+  if (text.ends_with('\n')) {
+    text.remove_suffix(1);
+  }
+
+  int port = 0;
+  const auto [end, error] =
+      std::from_chars(text.data(), text.data() + text.size(), port);
+
+  if (error == std::errc::result_out_of_range) {
+    return std::unexpected(PortError::out_of_range);
+  }
+
+  if (error != std::errc{} || end != text.data() + text.size()) {
+    return std::unexpected(PortError::invalid_number);
+  }
+
+  if (port < 1 || port > 65535) {
+    return std::unexpected(PortError::out_of_range);
+  }
+
+  return port;
+}
+
+auto load_port(std::string path)
+{
+  return ryx::run<"ConfigReadFailed">([path] {
+        return read_file(path);
+      })
+      .msg<"Could not read configuration">()
+      .next<"PortParseFailed">(parse_port)
+      .msg<"Invalid port">()
+      .ctx(std::move(path));
+}
+
+int main(int argc, char** argv)
+{
+  if (argc != 2) {
+    std::fprintf(stderr, "usage: client-config PATH\n");
+    return 64;
+  }
+
+  return load_port(argv[1]).match(
+      [](int port) {
+        std::printf("port: %d\n", port);
+        return 0;
+      },
+      ryx::on<"ConfigReadFailed">([](const auto& fault) {
+        const auto& [path] = fault.ctx;
+        const char* reason =
+            fault.cause == FileError::open_failed
+                ? "unable to open file"
+                : "unable to read file";
+
+        std::fprintf(stderr, "[%s] %s: %s\n",
+                     fault.tag().data(), path.c_str(), reason);
+        return 74;
+      }),
+      ryx::on<"PortParseFailed">([](const auto& fault) {
+        const auto& [path] = fault.ctx;
+        const char* reason =
+            fault.cause == PortError::out_of_range
+                ? "port outside 1..65535"
+                : "expected a decimal integer";
+
+        std::fprintf(stderr, "[%s] %s: %s\n",
+                     fault.tag().data(), path.c_str(), reason);
+        return 65;
+      }));
+}
+```
+
+Give it a file containing `8080` and it prints:
+
+```text
+port: 8080
+```
+
+A file containing `70000` produces:
+
+```text
+[PortParseFailed] client.conf: port outside 1..65535
+```
+
+A missing file produces:
+
+```text
+[ConfigReadFailed] client.conf: unable to open file
+```
+
+The entry point decides how each condition should be translated into a process exit code. The functions responsible for file access and parsing remain usable by another consumer with a different policy.
+
+If I later add a connection step to `load_port`, the existing match needs a corresponding connection-failure arm. I can keep the original two arms intact.
+
+### Building reusable workflows
+
+A workflow is an ordinary function that returns a chain by value.
+
+Suppose I have an endpoint that has to authenticate a request, look up a resource, and produce a result. Authentication is also used by several other endpoints. I want its implementations to remain independently reusable.
+
+```cpp
+auto authenticate(std::string header)
+{
+  return ryx::run<"TokenMalformed">([header = std::move(header)] {
+        return parse_token(header);
+      })
+      .next<"SignatureRejected">(verify_signature)
+      .next<"AccountLookupFailed">(load_account)
+      .ctx("authenticating request");
+}
+
+auto load_resource(Request request)
+{
+  return ryx::run<"RequestInvalid">([request] {
+        return validate_request(request);
+      })
+      .next([](const ValidRequest& valid) {
+        return authenticate(valid.authorization);
+      })
+      .next<"PermissionDenied">([resource = request.resource](Account& account) {
+        return authorize_resource(account, resource);
+      })
+      .next<"ResourceLookupFailed">(read_resource)
+      .ctx(RequestId{request.id});
+}
+```
+
+The child runs only after validation succeeds. Its three failure tags are visible at the outer boundary. The resource workflow also contributes its own tags, making six possible failure alternatives.
+
+An error from `load_account` carries the original account error, `RequestId` from the parent and the action text from authentication. An error from `read_resource` carries the request ID only.
+
+The authentication workflow can also be executed independently by an endpoint that doesn't need a resource lookup. Its failure set is then its own three tags and its context contains just the authentication scope.
+
+There are two possible ways to integrate a library-level operation that is already implemented as a workflow:
+
+- Return the chain, so the parent can compose it with `.next(fn)` and transparently inherit its failure contract.
+- Execute it within the library and return a stable public error type, so the caller can treat it as a tagged operation.
+
+The latter is appropriate for interfaces intended to conceal implementation detail. It also means changes to internal tags need not change every external caller. The library supports both styles through its normal terminal and stage interfaces.
+
+### Using structured diagnostics
+
+Suppose an application receives a storage error with an operation, a request ID and the retry attempt.
+
+```cpp
+struct RequestId
+{
+  std::uint64_t value;
+};
+
+struct Attempt
+{
+  unsigned value;
+};
+
+struct StorageError
+{
+  std::error_code code;
+  std::string object;
+};
+
+std::expected<Record, StorageError> read_record(std::string_view key);
+
+auto load_record(std::string key, RequestId id, Attempt attempt)
+{
+  return ryx::run<"RecordReadFailed">([key = std::move(key)] {
+        return read_record(key);
+      })
+      .msg<"Record unavailable">()
+      .ctx(id)
+      .ctx("loading record")
+      .ctx(attempt);
+}
+```
+
+A logging adapter can overload the field encoder. The overloads below use an output stream so they can be demonstrated without choosing a particular JSON or tracing library. In production I'd use the corresponding structured fields of my actual telemetry API.
+
+```cpp
+void emit(std::ostream& out, const RequestId& id)
+{
+  out << "request_id=" << id.value << '\n';
+}
+
+void emit(std::ostream& out, const Attempt& attempt)
+{
+  out << "attempt=" << attempt.value << '\n';
+}
+
+void emit(std::ostream& out, const std::string& action)
+{
+  out << "action=" << action << '\n';
+}
+
+void emit(std::ostream& out, const StorageError& cause)
+{
+  out << "cause_category=" << cause.code.category().name() << '\n';
+  out << "cause_value=" << cause.code.value() << '\n';
+  out << "object=" << cause.object << '\n';
+}
+
+template <class Failure>
+void report(std::ostream& out, const Failure& failure)
+{
+  out << "tag=" << failure.tag() << '\n';
+  out << "message=" << failure.msg() << '\n';
+
+  std::apply([&](const auto&... values) {
+    (emit(out, values), ...);
+  }, failure.ctx);
+
+  emit(out, failure.cause);
+}
+```
+
+```cpp
+int status = load_record("invoices/91", RequestId{91}, Attempt{2}).match(
+    [](const Record&) { return 200; },
+    ryx::on<"RecordReadFailed">([](const auto& failure) {
+      report(std::cerr, failure);
+      return 503;
+    }));
+```
+
+The cause retains the error code's category and numeric value. The request ID remains an integer inside the failure until the renderer consumes it. I can use that ID as a correlation field across multiple operations without parsing or reconstructing it from context text.
+
+An application with several unrelated causes can use the same generic reporter if it implements the necessary `emit` overloads. The compiler instantiates the renderer against each concrete failure type, so missing field support becomes a compile error.
+
+The reporter runs once, in the selected error arm. Nested functions are free to propagate their original errors without emitting redundant reports.
+
+### Retrying an operation
+
+The chain stops when an operation returns an error. A retry policy belongs inside the stage (or at an explicit outer orchestration boundary).
+
+For an idempotent operation, I can inspect its native error and retry only those failures that warrant it.
+
+```cpp
+enum class FetchError
+{
+  timeout,
+  permission_denied,
+  not_found
+};
+
+std::expected<Record, FetchError> fetch(std::string_view key);
+
+std::expected<Record, FetchError>
+fetch_with_retry(std::string_view key, unsigned attempts)
+{
+  auto last = fetch(key);
+
+  for (unsigned retry = 1; retry < attempts && !last; ++retry) {
+    if (last.error() != FetchError::timeout) {
+      return last;
+    }
+
+    last = fetch(key);
+  }
+
+  return last;
+}
+```
+
+```cpp
+auto workflow(std::string key)
+{
+  return ryx::run<"FetchFailed">([key = std::move(key)] {
+        return fetch_with_retry(key, 3);
+      })
+      .next<"DecodeFailed">(decode_record);
+}
+```
+
+After a successful retry, decoding executes normally. If fetching exhausts its attempts, the chain reports `FetchFailed` with the final typed cause. If I need to retain attempt history, I make that part of the error object returned by `fetch_with_retry`.
+
+A retry involving async I/O uses an ordinary coroutine that implements the retry loop and awaits both the operation and any backoff. The final stage return type remains `ryx::task<std::expected<T, E>>`, so nothing else in the composition has to change.
+
+I keep the retry policy close to the operation that understands whether it is safe to repeat. The chain itself can't infer whether a payment was committed before its connection failed.
+
+### Recovery versus propagation
+
+Consider a configuration read with a highly specific recoverable condition. I want the absence of a file to mean use a default configuration, but I want malformed content to remain a failure.
+
+```cpp
+std::expected<Config, ConfigError> load_config()
+{
+  return read_primary_config().or_else(
+      [](ConfigError error) -> std::expected<Config, ConfigError> {
+        if (error == ConfigError::not_found) {
+          return default_config();
+        }
+
+        return std::unexpected(error);
+      });
+}
+
+auto startup()
+{
+  return ryx::run<"ConfigurationFailed">(load_config)
+      .next<"ListenerFailed">(open_listener);
+}
+```
+
+This is a local recovery. It turns a recoverable read condition into a value, and the listener can still be opened.
+
+A match returning a default value is a terminal recovery. Its return value belongs to the caller; the chain has already stopped and doesn't execute its remaining stages. I use the two forms according to whether the result needs to reenter the pipeline.
+
+### Side effects and transactions
+
+Short-circuiting controls execution after failure. Work performed by earlier stages remains performed, including changes to external systems.
+
+For example, the trading benchmark updates the order book before evaluating the risk limit. If risk rejects the request, the updated book remains updated. This is part of the domain workflow, and all five benchmark implementations preserve the same behavior.
+
+For a workflow that must commit atomically, I let the domain implement transaction lifetime explicitly.
+
+```cpp
+auto persist(Order order)
+{
+  return ryx::run<"BeginFailed">(begin_transaction)
+      .next<"WriteFailed">([order = std::move(order)](Transaction& tx)
+          -> std::expected<std::reference_wrapper<Transaction>, DbError> {
+        auto written = tx.write(order);
+
+        if (!written) {
+          return std::unexpected(written.error());
+        }
+
+        return std::ref(tx);
+      })
+      .next<"CommitFailed">([](std::reference_wrapper<Transaction> tx) {
+        return tx.get().commit();
+      });
+}
+```
+
+This assumes `Transaction` owns an active transaction and rolls it back on destruction if commit did not succeed. The reference wrapper is valid during the remainder of the workflow because the earlier result stays alive. The success payload of commit and the terminal output must not contain a dangling reference into that transaction.
+
+If writing fails, commit is skipped and the transaction is destroyed. If commit fails, the transaction's own RAII policy determines the cleanup. ryx doesn't know what rolling back a database, device or file means.
+
+### Asynchronous orchestration
+
+With task-returning operations I can describe the shape of a request in the same chain syntax.
+
+```cpp
+std::expected<Query, QueryError> prepare_query(const Request&);
+ryx::task<std::expected<Rows, QueryError>> execute_query(const Query&);
+std::expected<Report, ReportError> build_report(const Rows&);
+ryx::task<void> publish_report(const Report&);
+
+ryx::task<int> handle(Request request)
+{
+  co_return co_await ryx::run<"PrepareFailed">([&request] {
+        return prepare_query(request);
+      })
+      .next<"QueryFailed">(execute_query)
+      .next<"ReportFailed">(build_report)
+      .ctx(RequestId{request.id})
+      .match(
+          [](const Report& report) -> ryx::task<int> {
+            co_await publish_report(report);
+            co_return 200;
+          },
+          ryx::on<"PrepareFailed">([](const auto&) { return 400; }),
+          ryx::on<"QueryFailed">([](const auto&) { return 503; }),
+          ryx::on<"ReportFailed">([](const auto&) { return 500; }));
+}
+```
+
+The synchronous prepare stage runs first. If it succeeds, the executor awaits the query coroutine. The resumed query's result is checked before building a report. The asynchronous success handler receives the report by reference and can suspend while publishing it.
+
+The first await can suspend on the application's actual I/O mechanism. The executor resumes as soon as that awaited operation completes. There is no polling loop in ryx.
+
+Publishing here is terminal work. If it has an expected failure that should appear explicitly in the exhaustive contract, I add publication as a tagged stage returning a task of expected. If publication throws out of the success handler, that exception is an escaped coroutine exception and is rethrown by the task's consumer.
+
+### Returning stable errors to another component
+
+Exhaustive matches are useful even when an application's public API doesn't expose tags. A service can collapse several internal failures into stable public codes.
+
+```cpp
+enum class PublicError
+{
+  bad_request,
+  unavailable,
+  internal
+};
+
+using ResponseResult = std::expected<Response, PublicError>;
+
+ResponseResult serve(Request request)
+{
+  return build_response(request).match(
+      [](Response& response) -> ResponseResult {
+        return std::move(response);
+      },
+      ryx::on<"ValidateFailed">([](const auto&) -> ResponseResult {
+        return std::unexpected(PublicError::bad_request);
+      }),
+      ryx::on<"FetchFailed">([](const auto& failure) -> ResponseResult {
+        report_failure(failure);
+        return std::unexpected(PublicError::unavailable);
+      }),
+      ryx::on<"EncodeFailed">([](const auto& failure) -> ResponseResult {
+        report_failure(failure);
+        return std::unexpected(PublicError::internal);
+      }));
+}
+```
+
+The component owns the translation from private failures to its public contract. An additional internal tag forces that match to be reviewed, but its external type stays `ResponseResult`.
+
+Alternatively, a function can return its chain as `auto`, exposing the complete failure set to its callers for further composition. A materialized chain's `Outcome` alias is useful for working with the generated representation directly.
+
+## API reference
+
+The public entry point is `<ryx/ryx.hpp>`. These tables collect the operations and their type requirements for reference.
+
+### Chain operations
+
+| Expression | Input | Output |
+|---|---|---|
+| `ryx::run<"Tag">(fn)` | Nullary fallible callable | Lazy chain |
+| `std::move(plan).next<"Tag">(fn)` | Callable accepting prior `T&`, or nullary after void | Extended chain |
+| `std::move(plan).next(fn)` | Callable producing a child chain | Extended chain with merged tags |
+| `std::move(plan).msg<"Text">()` | Latest stage must be tagged; non-empty message | Chain with changed failure type |
+| `std::move(plan).ctx(value)` | Storable typed value | Chain with extended context |
+| `std::move(plan).match(ok, arms...)` | Exactly one arm for each failure tag | Common handler output or task thereof |
+| `ryx::Result outcome = std::move(plan)` | Synchronous chain | Generated owned result |
+| `co_await std::move(plan)` | Asynchronous chain | Generated owned result |
+| `ryx::task<Plan::Outcome> pending = std::move(plan)` | Asynchronous chain | Lazy task producing the outcome |
+
+A chain also exposes `Payload`, `Outcome` and the compile-time `ASYNC` flag. These are useful for naming return types in generic code.
+
+```cpp
+auto plan = ryx::run<"ReadFailed">(read_settings)
+    .next<"ParseFailed">(parse_port);
+
+using Plan = decltype(plan);
+using Outcome = Plan::Outcome;
+static_assert(std::same_as<Plan::Payload, int>);
+static_assert(!Plan::ASYNC);
+```
+
+### Result operations
+
+| Expression | Contract |
+|---|---|
+| `ryx::ok(value)` | Creates a success marker for constructing a result. |
+| `ryx::ok()` | Creates a void success marker. |
+| `ryx::err(error)` | Creates `std::unexpected` of the decayed cause type. |
+| `Result<T, E>(std::in_place, value)` | Constructs a non-void success. |
+| `Result<void, E>(std::in_place)` | Constructs a void success. |
+| `Result<T, E>(std::unexpect, cause)` | Constructs a typed error. |
+| `has_value()` / `operator bool()` | Tests the active branch. |
+| `value()` | Checked success access; underlying native expected semantics. |
+| `operator*()` / `operator->()` | Unchecked non-void success access. |
+| `error()` | Accesses the error branch. |
+| `value_or(value)` | Returns a non-void value or a fallback by value. |
+| `error_or(error)` | Returns the error or a fallback by value. |
+| `transform(fn)` | Maps the successful value, preserves E. |
+| `transform_error(fn)` | Maps the error, preserves T. |
+| `and_then(fn)` | Invokes a fallible callback on success, preserves error type. |
+| `or_else(fn)` | Invokes a fallible callback on failure, preserves value type. |
+
+`Result<T, E>::value_type` is T and `error_type` is E. The wrapper uses native expected for storage but is its own type. There is no public implicit conversion from an arbitrary native expected to a ryx result.
+
+### Failure and task operations
+
+```cpp
+ryx::Failure<Tag, Error, Message, Context>
+```
+
+The last two template parameters have defaults, an empty static message and an empty tuple. A failure exposes `TAG`, `tag()`, `msg()`, `cause`, `ctx` and the `ContextType` alias.
+
+```cpp
+ryx::task<T>
+```
+
+The task is move-only. Its rvalue `operator co_await()` transfers frame ownership into the awaiter. It supports ordinary coroutine `co_return` (including void), suspension through compatible C++ awaitables, and continuation transfer. It does not expose a blocking `get()`, task spawning API or scheduler. Starting it means awaiting it in an appropriate coroutine.
+
 ## Design boundaries
 
 ryx deliberately has a narrow job: compose typed fallible operations into workflows that stop at the first failure.
@@ -1411,7 +2169,6 @@ ryx deliberately has a narrow job: compose typed fallible operations into workfl
 - The no-context case is designed to eliminate executor-side diagnostic allocations on synchronous paths. Application payloads, callables and context can allocate.
 - Allocation elision and machine-code optimization depend on the compiler. The library does not guarantee that a coroutine frame is dynamically allocated or elided on every build.
 
-
 ## Compile-time guarantees
 
 | Invalid operation | Result |
@@ -1427,7 +2184,6 @@ ryx deliberately has a narrow job: compose typed fallible operations into workfl
 The [tests](tests/) include dedicated coverage for native expected, result observers and monadic operations, recovery, nested composition, async segments, context, move-only payloads, lifetime handling and compile-time rejection.
 
 ## How it works
-
 
 ### Source layout
 
@@ -1507,7 +2263,7 @@ Chain
 
 The physical object contains the three callables and any capture state. There is no linked list of separately allocated nodes; the previous stage is embedded as a member of the next stage.
 
-This is why I can use a lambda without converting it into a type-erased callable.
+The callable's concrete type remains available to the optimizer.
 
 The compiler derives, for each stage:
 
@@ -1538,7 +2294,7 @@ These are properties of the type. There is no runtime pass to discover which sta
 
 Changing `.msg()` on the latest stage constructs a new stage type whose failure has the additional message template parameter. The callable remains the same.
 
-Adding the first `.ctx()` changes the chain from `Chain<Tail, false>` to `Chain<Tail, true>`. Adding additional breadcrumbs updates that contextual chain's owned storage.
+Adding `.ctx(value)` appends a field to the chain's context storage tuple. Its type becomes `Chain<Tail, JoinedContext<Frames, std::tuple<ContextStorage<T>>>>`. The eventual public tuple in each failure alternative is inferred from the active scopes and their materialized field types.
 
 ### Empty objects and object layout
 
@@ -1549,7 +2305,7 @@ Each `Stage` contains members equivalent to:
 [[no_unique_address]] Operation operation;
 ```
 
-The tagged operation contains its callable in another `[[no_unique_address]]` member. The chain tail, empty no-context marker and match-arm callables follow the same idea.
+The tagged operation contains its callable in another `[[no_unique_address]]` member. The chain tail, empty context tuple and match-arm callables follow the same idea.
 
 When the callables are distinct stateless lambdas, the compiler can overlap empty subobjects:
 
@@ -1581,7 +2337,7 @@ The size of the plan and the size of its execution are separate concepts. A one-
 
 ### FixedString and failure layout
 
-The tag is a structural non-type template parameter:
+A tag is a structural non-type template parameter:
 
 ```cpp
 template <std::size_t N>
@@ -1603,7 +2359,7 @@ struct FixedString
 };
 ```
 
-C++ permits a structural type of this form to be supplied as a template argument. The bytes of the literal participate in the type's identity.
+A structural type of this form can be supplied as a template argument. Its literal bytes participate in type identity.
 
 ```cpp
 using ReadFault = ryx::Failure<"ReadFailed", std::errc>;
@@ -1612,34 +2368,36 @@ using WriteFault = ryx::Failure<"WriteFailed", std::errc>;
 static_assert(!std::same_as<ReadFault, WriteFault>);
 ```
 
-The failure itself is effectively:
+The actual failure is defined in [failure.hpp](include/ryx/failure.hpp):
 
 ```cpp
-template <FixedString Tag, class E, FixedString Message = "">
+template <FixedString Tag, class E, FixedString Message = "",
+          class Context = std::tuple<>>
 struct Failure
 {
   static constexpr auto TAG = Tag;
 
   E cause;
-  std::vector<std::string> ctx;
+  [[no_unique_address]] Context ctx;
 
-  static constexpr std::string_view tag() noexcept
+  using ContextType = Context;
+  template <class C> using WithContext = Failure<Tag, E, Message, C>;
+
+  [[nodiscard]] static constexpr std::string_view tag() noexcept
   {
     return TAG.view();
   }
 
-  static constexpr std::string_view msg() noexcept
+  [[nodiscard]] static constexpr std::string_view msg() noexcept
   {
     return Message.view();
   }
 };
 ```
 
-There is no string member for the tag or message. Their character storage is static. Calling either accessor produces a view into those compile-time literals.
+A failure has two non-static data members. The tag and message exist as compile-time values; their accessors return views into static character storage. Neither requires a string object inside each instance.
 
-The vector member is part of the failure layout even when the originating chain has no context; it is then empty. Empty vectors don't request heap storage just to represent no breadcrumbs.
-
-The no-context chain itself has no breadcrumb container.
+The `Context` template parameter defaults to an empty tuple. The compiler is free to overlap that empty subobject with other members through `[[no_unique_address]]`.
 
 ```cpp
 using Plain = ryx::Failure<"ReadFailed", std::errc>;
@@ -1648,9 +2406,24 @@ using Described =
 
 static_assert(sizeof(Plain) == sizeof(Described));
 static_assert(alignof(Plain) == alignof(Described));
+static_assert(sizeof(Plain) == sizeof(std::errc));
+static_assert(std::is_trivially_destructible_v<Plain>);
+static_assert(std::same_as<Plain::ContextType, std::tuple<>>);
 ```
 
-The metadata test verifies the same layout for a move-only cause. It also verifies that adding a compile-time message doesn't change the corresponding chain's size or alignment.
+The last three properties are covered by the structured-context test for the supported build environment. Object layout remains subject to the compiler and ABI.
+
+With context, the tuple is part of the failure's concrete layout:
+
+```cpp
+using RequestFailure = ryx::Failure<
+    "ReadFailed", std::errc, "Unable to read",
+    std::tuple<std::uint64_t, std::string>>;
+```
+
+This instance has space for the cause and both context fields. A materialized variant must provide enough storage for its largest possible failure alternative, even if the current outcome is success. A direct match operates on the specific failure type and can avoid this combined variant.
+
+The generated failure carries its metadata as types and values that the compiler already understands. It can be inspected with a debugger, stored in standard containers where its construction requirements permit, and passed to ordinary function templates.
 
 ### How the compiler checks uniqueness
 
@@ -1721,7 +2494,7 @@ struct MatchArms : Arms...
 };
 ```
 
-An arm's call operator accepts a `Failure` with that exact tag, along with its inferred cause and message. The ordinary overload resolver selects the right handler.
+An arm's call operator accepts a `Failure` with that exact tag, along with its inferred cause, message and context tuple. The ordinary overload resolver selects the right handler.
 
 This explains why there is no linear runtime search through the arms and why rearranging their order has no semantic effect.
 
@@ -1821,7 +2594,7 @@ The result is then available for later inspection, storage, returning from funct
 
 A direct match terminal uses the same executor but installs the user-supplied success and error callbacks. The chosen error arm receives the concrete failure object and returns directly.
 
-That path avoids constructing and later inspecting the combined error variant. It still constructs the individual tagged failure on a failure path, including its empty or populated context vector.
+That path avoids constructing and later inspecting the combined error variant. It still constructs the individual tagged failure on a failure path, including its empty or populated context tuple.
 
 For synchronous chains with small payloads, the optimizer can frequently eliminate many temporary objects. On larger payloads, or when results must escape a function, those moves and lifetime boundaries can affect generated code.
 
@@ -1899,7 +2672,7 @@ The flattened execution order contains:
 
 The child factory remains lazy because its callable might depend on an earlier payload. The frame's type knows how large the child will be, even before its value exists.
 
-A `ChainFrame<Stage<Previous, Operation>, OnFailure>` owns the frame for the previous part and the current operation. `locate<I>()` resolves the flattened index to the correct stage and supplies references to its callable, input and active context.
+A `ChainFrame<Stage<Previous, Operation>, OnFailure, ContextRef, Terminal>` owns the frame for the previous part and the current operation. `locate<I>()` resolves the flattened index to the correct stage and supplies references to its callable, input and active context.
 
 The outer coroutine stores those frame structures as part of its execution state. Their memory does not require a separate heap allocation for each stage.
 
@@ -1923,7 +2696,6 @@ When that flag is true, the tagged failure gets a retained storage slot. The exe
 For synchronous error arms, it can invoke the callback on a local failure instead.
 
 The same lifetime rule applies to success arguments: the final payload stays alive through the async success handler's completion. These rules are particularly important for pointers, views and references into earlier stages.
-
 
 ### In-place storage and immovable intermediate values
 
@@ -1968,24 +2740,38 @@ This support applies to intermediate values whose consumers can borrow them. Ret
 
 ### Conditional frame retention
 
-A tagged frame only reserves the storage required by its operation and terminal.
-
-The current retention condition is:
+A tagged stage frame reserves storage only according to its payload, its terminal position and the handler selected for its failure tag.
 
 ```cpp
+static constexpr std::size_t INLINE_RESULT_LIMIT = 256;
 static constexpr bool RETAIN =
-    !std::is_void_v<typename Operation::Payload> || AWAITS_FAILURE;
+    (!std::is_void_v<typename Operation::Payload> &&
+     (!Terminal || sizeof(Returned) > INLINE_RESULT_LIMIT)) ||
+    AWAITS_FAILURE;
 ```
 
-A successful non-void result may be borrowed by a later operation, so it is stored.
+Intermediate non-void results are retained because a later operation can borrow from them. A void stage with a synchronous failure handler needs no retained result.
 
-A void stage has no payload to keep for the next callback. If its error handler is synchronous, the result can remain local to the operation's execution. If its error handler is async, the frame retains the necessary outcome and tagged failure storage.
+For the last stage, passing its successful value directly to a synchronous terminal can avoid a retained slot. If the returned expected/result is at most 256 bytes and its failure handler is synchronous, the executor can use a local result. The threshold includes the error alternative and result discriminator, rather than just the successful payload.
 
-A child frame retains the child chain object itself. Later callbacks can borrow state from the child's callables and context, so destroying the child immediately after obtaining its final payload could invalidate those references.
+```text
+small synchronous terminal:
+  stage local result -> handler -> promise output
 
-Child scopes also retain their own linked context nodes when needed.
+suspending terminal:
+  result/failure retained in executor frame
+      -> handler coroutine
+      -> suspension
+      -> completion
+```
 
-These are compile-time layout decisions. There is no dynamic list of live values maintained by a separate allocation manager.
+Larger terminal results remain in the frame to limit additional execution stack usage. Async success consumption retains the final value regardless of size. An async failure handler retains its typed failure so its argument is valid across suspension.
+
+A child frame separately retains its child chain object. Its storage includes the embedded callables and contextual fields. A later operation can refer to data from those objects as long as the workflow is active.
+
+The condition is evaluated during template instantiation. The resulting members are either `Held<Returned>` and `Held<Fault>` where necessary, or empty markers, using `[[no_unique_address]]`.
+
+The [async storage benchmark](benchmarks/async_storage.cpp) exercises this optimization with 8-byte, 128-byte and 1,024-byte payloads, testing immediate completions and controlled suspend/resume. It measures requested allocation bytes separately from latency.
 
 ### The task type
 
@@ -2114,57 +2900,86 @@ The wrapper delegates storage and branch handling to expected while providing na
 
 ### Context collection algorithm
 
-There are two distinct costs: owning context strings and assembling the eventual failure trace.
-
-The contextual chain owns a `Breadcrumbs` object containing:
+The context implementation is in [context.hpp](include/ryx/chain/context.hpp). The chain owns one typed tuple of stored fields. Each call to `.ctx(value)` extends its type, and the resulting context type becomes part of the chain's failure contract.
 
 ```cpp
-std::variant<std::string, std::vector<std::string>> _frames;
+template <class Tail, class Frames = std::tuple<>>
+class Chain;
 ```
 
-The common single-breadcrumb case stores one string rather than allocating a vector for one entry. Whether the string itself allocates depends on its length and the standard library's string representation.
+In the absence of context, Frames is `std::tuple<>`. A field like an integer becomes an integer in the tuple. A string literal can use the internal `InlineText<N>` storage type to defer the construction of an owning string until failure.
 
-When a second breadcrumb is appended, the first string and new string are moved into vector storage. Further breadcrumbs append to the existing vector.
+The public context type is calculated through `ContextValues<Frames>`. For example:
 
-During execution, an active scope contains:
+```text
+stored fields:      tuple<InlineText<15>, RequestId, std::error_code>
+materialized type: tuple<string, RequestId, std::error_code>
+```
+
+A child chain advertises the context types of its failures along with the corresponding tags and causes. The parent joins those failure context types with its own fields through `Tags::WithContext`. This determines the exact alternatives before any operation runs.
+
+#### Active scopes
+
+During execution, an active scope is represented by a typed reference to local storage and an embedded parent scope.
 
 ```cpp
+template <class Local, class Parent>
 struct Context
 {
-  Breadcrumbs& frames;
-  const Context* parent;
+  using Values =
+      JoinedContext<typename Parent::Values, ContextValues<Local>>;
+
+  Local& local;
+  [[no_unique_address]] Parent parent;
+
+  // references() and take()
 };
 ```
 
-Nested scopes point to their parents.
+`NoContext` supplies an empty tuple of values and references. The context extension helper returns the existing parent unchanged if the local tuple is empty. A contextless intermediate child can therefore be skipped in the scope representation.
+
+Consider a request with the following diagnostic fields:
 
 ```text
-root context:
-  "starting application"
-
-child context:
-  "opening database" --> root
-
-grandchild context:
-  "querying invoices" --> child
+root:       RequestId{91}
+  storage:  "reading invoice rows", DatabaseShard{2}
+    query:  std::source_location::current()
 ```
 
-On success, the executor doesn't merge those strings into another vector.
+The innermost failure's public context is:
 
-On failure, `_collect_context()` first traverses the active linked scopes to count their entries. If there is no context, it returns an empty vector.
-
-If one scope accounts for every entry, it takes that scope's vector directly or creates a one-entry vector for its single-string representation.
-
-For multiple scopes, it creates a correctly sized output vector once, then traverses the linked list again. Starting with the innermost scope, it moves each scope's strings into the appropriate suffix of the output.
-
-```text
-final vector:
-  [root entries][child entries][grandchild entries]
+```cpp
+std::tuple<RequestId, std::string, DatabaseShard, std::source_location>
 ```
 
-The traversal starts from the failed operation's active scope and walks toward the root. The output order is the reverse of that traversal, preserving the original order within each scope.
+If the storage chain succeeds and a later root stage fails, the storage and query fields do not belong to that failure.
 
-This is linear in the active scope count and total number of breadcrumb entries. The context collector doesn't repeatedly concatenate vectors or copy every diagnostic string at each nesting boundary.
+#### Materialization
+
+When an operation returns an error, `Tagged::failure` moves its error into a typed failure and invokes `context.take()`.
+
+```cpp
+return {
+    .cause = std::move(returned).error(),
+    .ctx = context.take()
+};
+```
+
+Each scope's `references()` returns a tuple of rvalue references to the owned fields, in parent-to-child order. The implementation combines those reference tuples and uses `std::apply` to construct the public context tuple.
+
+```cpp
+return std::apply(
+    [](auto&&... values) {
+      return Values(std::forward<decltype(values)>(values)...);
+    },
+    references());
+```
+
+Only references are concatenated during collection. Each owned field moves or converts into its final representation when the public tuple is constructed. A short inline array becomes a `std::string` at that point. A moved vector retains its own collection instead of having its elements copied into another vector by the context system.
+
+Synchronous execution on a context-free chain carries no owned diagnostics. With context attached, storage construction and eventual failure materialization are distinct operations. The move-probe test in [structured_context.cpp](tests/chain/failure/structured_context.cpp) resets its move counter after construction, observes zero moves on the successful synchronous match, and observes one move into the failure tuple on the failing match.
+
+The static type of the tuple grows with the field count. Very large sets of runtime breadcrumbs can be represented as a single vector or custom diagnostic object to keep compilation and type size manageable.
 
 ### Exception-enabled and exception-disabled builds
 
@@ -2219,7 +3034,8 @@ tests/
 
 | Test | Contract |
 |---|---|
-| [failure/context.cpp](tests/chain/failure/context.cpp) | Owned context, empty breadcrumb preservation, large context lists, parent-to-child ordering, contextless intermediate scopes and exclusion of successful child context. |
+| [failure/context.cpp](tests/chain/failure/context.cpp) | Owned context, empty text, inline character-array snapshots, large vector fields, parent-to-child ordering and exclusion of successful child context. |
+| [failure/structured_context.cpp](tests/chain/failure/structured_context.cpp) | Heterogeneous tuples, move-only fields, references, source locations, fifteen nested levels, context-free failure layout and suspended handlers. |
 | [failure/routing.cpp](tests/chain/failure/routing.cpp) | Exact failure types and correct dispatch for individual operations. |
 | [failure/terminal_parity.cpp](tests/chain/failure/terminal_parity.cpp) | Failure identity and metadata remain consistent across the supported execution terminals. |
 | [failure/typed_causes.cpp](tests/chain/failure/typed_causes.cpp) | Five levels of typed causes, including the identity of a move-only underlying network error. |
@@ -2245,7 +3061,7 @@ A failure result that has the correct type but contains a dangling reference is 
 
 The manual event in the harness allows a test to stop a coroutine at a known suspension point, inspect its live objects, resume it and inspect the objects again. The tests do not rely on real network calls or delays to determine when execution reached a boundary.
 
-The context stress test constructs 4,096 numbered breadcrumbs and appends one more after composing another stage. It verifies all 4,097 entries in their original order, including ownership after the original source strings are cleared.
+The context stress test attaches 4,096 numbered breadcrumbs as a single vector field, followed by a separate text field. It verifies their order and ownership across a failure. Other tests mutate the original text buffers after constructing the chain to verify that the captured context contains the original text. The structured-context test checks a fifteen-level typed tuple and verifies that a synchronous success performs no failure-context materialization moves.
 
 ### Outcome and payload tests
 
@@ -2296,6 +3112,7 @@ The [compile tests](tests/compile/) are negative tests. Compilation succeeding i
 | Wrong value-stage signature | `ryx callback must accept the previous value` |
 | Wrong error-handler type | `ryx error handler must accept its tagged failure type` |
 | Wrong message-bearing failure type | `ryx error handler must accept its tagged failure type` |
+| Wrong context-bearing failure type | `ryx error handler must accept its tagged failure type` |
 | Duplicate message | `ryx msg already set for stage` |
 | Empty explicit message | `ryx msg must not be empty` |
 | Message on untagged child | `ryx msg requires a tagged stage` |
@@ -2380,184 +3197,213 @@ The [mixed-exception-mode integration test](tests/integration/task/mixed_excepti
 
 The tests live in [tests/](tests/); they exercise the source rather than maintaining a separate mock implementation of the library.
 
-
 ## Performance
 
-The opening numbers are from an earlier benchmark run. The latest accepted-order measurement is 24.78 ns per event, 40.35 million events per second and 1.98 ns of reported overhead for direct matching. All figures in this section use the latest run unless explicitly identified as a separate compiler experiment.
+The library was designed for workflows where I want typed errors and exhaustive routing without paying for a runtime pipeline engine.
 
-**Should I use ryx if performance matters?** The measured overhead of direct matching ranges from 1.03 to 1.98 ns per event in the trading workload. The synchronous payment workflow adds 3.77 ns on success. The asynchronous payment success path adds 0.53 ns, with the same allocation count as handwritten C++.
+On the accepted-order trading path, direct matching takes **25.04 ns per event**, or **39.94 million events per second** on one thread. A handwritten implementation of the same tagged failure contract takes 24.76 ns. The difference is 0.28 ns.
 
-Every number below includes chain construction, execution, outcome handling and destruction. The measured fast workflows use explicit failure values without attached messages or diagnostic context.
+The manual implementation that just propagates a domain error takes 21.68 ns. Compared with that implementation, direct matching adds 3.36 ns per event.
 
-Hardware and build:
+Both synchronous benchmark families record zero heap allocations. The asynchronous payment workload makes the same number of allocations as manual coroutine composition. The requested coroutine frame sizes differ, and I measure those as well.
 
-- Intel Core i7-1255U, GCC 16.1.0.
-- C++23, `-O3 -DNDEBUG -fno-exceptions -fno-rtti`.
-- 500,000 events or orders per sample, median of five samples for batch timing.
-
-Manual checks and propagates each `std::expected`. Match directly dispatches the chain's outcome. Result materializes the generated `ryx::Result` before inspecting it.
-
-### Trading
-
-Decode a 24-byte binary quote, validate it, update the order book and make a risk-checked buy decision, on one thread and entirely in memory.
-
-Time per event, in nanoseconds (parentheses show the measured delta from manual):
-
-| Scenario | Manual | ryx match | ryx result |
-|---|---:|---:|---:|
-| Order accepted | 22.81 | 24.78 (+1.98) | 25.24 (+2.43) |
-| No signal | 18.04 | 19.75 (+1.71) | 20.17 (+2.13) |
-| Malformed packet | 6.25 | 7.28 (+1.03) | 8.98 (+2.72) |
-| Risk rejected | 20.54 | 21.91 (+1.37) | 23.13 (+2.59) |
-
-Throughput, millions of events per second:
-
-| Scenario | Manual | ryx match | ryx result |
-|---|---:|---:|---:|
-| Order accepted | 43.85 | 40.35 | 39.62 |
-| No signal | 55.45 | 50.64 | 49.58 |
-| Malformed packet | 159.92 | 137.32 | 111.38 |
-| Risk rejected | 48.69 | 45.64 | 43.23 |
-
-Individual event measurements (ns, including clock reads):
-
-| Scenario | Implementation | p50 | p99 | p99.9 | Max |
-|---|---|---:|---:|---:|---:|
-| Order accepted | Manual | 24 | 33 | 83 | 193972 |
-| | ryx match | 26 | 35 | 49 | 24650 |
-| | ryx result | 27 | 34 | 81 | 27161 |
-| No signal | Manual | 22 | 31 | 36 | 180415 |
-| | ryx match | 25 | 32 | 40 | 181074 |
-| | ryx result | 25 | 32 | 44 | 169527 |
-| Malformed packet | Manual | 12 | 19 | 29 | 171249 |
-| | ryx match | 13 | 16 | 26 | 178054 |
-| | ryx result | 14 | 21 | 43 | 16003 |
-| Risk rejected | Manual | 23 | 33 | 118 | 13154 |
-| | ryx match | 31 | 41 | 131 | 12631 |
-| | ryx result | 30 | 40 | 147 | 21492 |
-
-**Zero heap allocation calls and zero requested bytes per event**, across every trading scenario and implementation.
-
-### Payments
-
-Parse an order, validate it, apply bulk pricing and authorize payment, using integer cents.
-
-Synchronous, nanoseconds per order:
-
-| Scenario | Manual | ryx match | ryx result |
-|---|---:|---:|---:|
-| Success | 26.72 | 30.49 (+3.77) | 30.71 (+3.99) |
-| Parse failure | 8.22 | 14.68 (+6.46) | 14.04 (+5.82) |
-| Credit rejected | 26.66 | 30.68 (+4.02) | 30.60 (+3.94) |
-
-All three implementations make zero heap allocations on every synchronous payment path.
-
-Asynchronous, nanoseconds per order:
-
-| Scenario | Manual | ryx match | ryx result |
-|---|---:|---:|---:|
-| Success | 54.34 | 54.86 (+0.53) | 53.87 (-0.46) |
-| Parse failure | 32.89 | 33.94 (+1.06) | 34.46 (+1.57) |
-| Credit rejected | 53.49 | 59.37 (+5.89) | 60.75 (+7.26) |
-
-Asynchronous heap allocations per order (calls / requested bytes):
-
-| Scenario | Manual | ryx match | ryx result |
-|---|---:|---:|---:|
-| Success | 3 / 264 B | 3 / 360 B | 3 / 488 B |
-| Parse failure | 2 / 208 B | 2 / 304 B | 2 / 432 B |
-| Credit rejected | 3 / 264 B | 3 / 360 B | 3 / 488 B |
-
-All three use the same number of allocations. The additional storage requested by direct matching is 96 bytes per order; materializing the result adds 224 bytes over manual.
-
-### Simulated service latency
-
-The payment benchmark also simulates authorization delays using a blocking sleep on the calling thread. There is no network or external service involved. Median of three requests, milliseconds:
-
-| Wait | Manual | ryx match | ryx result |
-|---:|---:|---:|---:|
-| 0 ms | 0.000099 | 0.000106 | 0.000136 |
-| 10 ms | 10.139805 | 10.095909 | 10.165000 |
-| 100 ms | 100.235997 | 100.122863 | 100.231891 |
-| 300 ms | 300.079811 | 300.133544 | 300.095150 |
-| 500 ms | 500.212943 | 500.290403 | 500.247923 |
-| 1,000 ms | 1000.199539 | 1000.237581 | 1000.219873 |
-
-All three complete the 500 ms operation in approximately 500 ms. The differences in the delayed rows include OS timer and wake-up jitter.
-
-### Reading the numbers
-
-I include absolute overhead because a percentage alone can give a misleading impression of how small these operations are. The synchronous payment parse-failure path adds 6.46 ns, or 78.6%, over a baseline of 8.22 ns. The accepted-order trading path adds 1.98 ns, or 8.67%.
-
-Those costs are relevant if you're processing tens of millions of short operations per second. For workflows dominated by I/O or substantial computation, a few nanoseconds of error propagation are a tiny part of total latency. As a scale reference, adding 7 ns to a 500 ms operation would be an increase of 0.0000014%.
-
-The batch and individual-event measurements are separate passes. The latter includes clock reads; its maximums include scheduling and measurement variability. The sub-nanosecond async result improvement in this run is a measured difference, not a general claim of speedup.
-
-Allocation measurements count calls to the instrumented C++ allocation functions and the cumulative bytes requested, not peak memory. Context strings, application allocations and different capture or payload sizes can change those figures.
-
+The trading and payment figures are from my reference run documented in [benchmarks/README.md](benchmarks/README.md), using an Intel Core i7-1255U, GCC 16.1.0, C++23, `-O3 -DNDEBUG -fno-exceptions -fno-rtti`, without LTO. Batch timing used five samples of 500,000 operations each. The current harness also measures mixed feeds, paired deltas, typed context and terminal storage; the supplied reference timing run predates those additions.
 
 ### What is actually being measured?
 
-The trading and fast-payment workloads measure complete, small in-memory workflows. The timings are per event or order, not per individual `.next()` call.
+I benchmark complete workflows, from construction through execution and consumption. The fast measurements use context-free chains without optional messages and compare five implementations of the same domain operations.
 
-The three implementations execute the same domain operations and produce the same business outcome. The difference is how each workflow propagates and consumes its errors.
+| Implementation | Error representation and execution |
+|---|---|
+| Manual | Native expected, explicit branch checks and early returns. |
+| Native monadic | Standard expected monadic operations, with explicit awaits on async paths. |
+| Manual tagged | Explicit branch checks with the equivalent generated-style tagged failure variant. |
+| ryx match | Execute the chain and immediately dispatch each failure to its own typed arm. |
+| ryx result | Execute the chain, materialize the combined result and inspect its active branch. |
 
-A successful trading event traverses the complete path. A malformed input stops at decoding, a no-signal outcome stops at the corresponding decision, and risk rejection stops at the risk check. A short failure path has fewer instructions than the complete workflow, so even a small absolute difference can represent a large relative difference.
+Manual is the leanest representation in these workloads: it returns the common domain error directly. Manual tagged is the appropriate reference for the cost of generating and consuming the equivalent richer failure representation. Both comparisons are useful.
 
-For the payment workflow, parsing, validation and pricing happen synchronously. The asynchronous version introduces a coroutine for payment authorization. The delayed variant replaces external service latency with a blocking sleep.
+The domain operations are compiled separately from the workflow implementations. There is no link-time optimization. Each implementation consumes the same prepared inputs and returns the same business outcome. Checksums and state verification make sure the measured code does useful work.
 
-Timing includes constructing the workflow, performing the operations, selecting the terminal outcome and destroying the resulting state. It doesn't measure only an isolated iterator or a synthetic tag lookup.
+The unit is ns/event or ns/order for the entire workflow. Dividing a result by its stage count does not produce a valid isolated cost per `.next()`: different operations have different branches and the optimizer treats the composed function as a whole.
+
+### Trading
+
+The [trading benchmark](benchmarks/trading/) models the processing of one instrument's binary quotes in memory. Each packet contains six 32-bit fields, encoded into 24 bytes.
+
+```cpp
+struct Quote
+{
+  std::uint32_t sequence;
+  std::uint32_t symbol;
+  std::uint32_t bid;
+  std::uint32_t ask;
+  std::uint32_t bid_size;
+  std::uint32_t ask_size;
+};
+```
+
+Decoding checks and reads the packet. Validation rejects invalid quotes or instruments. The update operation modifies the in-memory order book, rejecting stale sequence numbers. A decision operation produces an optional buy order and enforces quantity and notional limits.
+
+```cpp
+auto runner(Request request)
+{
+  return ryx::run<"DecodeFailed">([request] {
+        return decode(request.packet);
+      })
+      .next<"ValidateFailed">([&limits = request.limits](Quote quote) {
+        return validate(quote, limits);
+      })
+      .next<"UpdateFailed">([&book = request.book](Quote quote) {
+        return update(book, quote);
+      })
+      .next<"RiskRejected">([&limits = request.limits](const Quote& quote) {
+        return decide(quote, limits);
+      });
+}
+```
+
+The direct-match implementation maps each tagged failure back to the shared domain error for comparison with the other implementations:
+
+```cpp
+Outcome match(Request request)
+{
+  const auto failure = [](const auto& fault) -> Outcome {
+    return std::unexpected(fault.cause);
+  };
+
+  return runner(request).match(
+      [](const Decision& decision) -> Outcome { return decision; },
+      ryx::on<"DecodeFailed">(failure),
+      ryx::on<"ValidateFailed">(failure),
+      ryx::on<"UpdateFailed">(failure),
+      ryx::on<"RiskRejected">(failure));
+}
+```
+
+An empty optional is a successful no-order decision. The workflow does not treat the absence of a trading signal as a failure.
+
+| Scenario | Execution |
+|---|---|
+| Order accepted | All four operations succeed and produce an order. |
+| No signal | Valid quote and book update, followed by a successful empty decision. |
+| Malformed packet | A 23-byte input fails at decoding. |
+| Risk rejected | Book update succeeds, then the decision fails its risk check. |
+| Mixed feed | Pseudorandom mix of approximately 70% accepted, 20% no signal, 9% risk rejected and 1% invalid instrument; included in the revised harness. |
+
+**Nanoseconds per event**, reference measurements:
+
+| Scenario | Manual | Native monadic | Manual tagged | ryx match | ryx result |
+|---|---:|---:|---:|---:|---:|
+| Order accepted | 21.68 | 21.99 | 24.76 | 25.04 | 27.10 |
+| No signal | 21.93 | 21.46 | 22.56 | 23.12 | 23.16 |
+| Malformed packet | 5.88 | 5.89 | 7.28 | 7.17 | 7.30 |
+| Risk rejected | 18.63 | 18.69 | 19.92 | 20.71 | 20.11 |
+
+**Incremental time over manual checks**, calculated from the displayed reference values:
+
+| Scenario | Match (ns) | Result (ns) | Match over manual tagged (ns) |
+|---|---:|---:|---:|
+| Order accepted | +3.36 | +5.42 | +0.28 |
+| No signal | +1.19 | +1.23 | +0.56 |
+| Malformed packet | +1.29 | +1.42 | -0.11 |
+| Risk rejected | +2.08 | +1.48 | +0.79 |
+
+All five implementations recorded zero heap allocation calls and zero requested allocation bytes in the four measured scenarios.
+
+The reference run does not contain timings for the new mixed feed. Its purpose is to measure execution when the branch outcomes vary within one batch instead of repeating one fixed outcome for the entire sample.
+
+### Payments
+
+The [payment benchmark](benchmarks/payments/) parses an order, validates its quantities, calculates pricing and performs an authorization decision. Amounts are represented in integer cents.
+
+The preparation steps are regular functions. The authorization step has synchronous and asynchronous versions.
+
+```cpp
+auto prepare(Request request)
+{
+  return ryx::run<"ParseFailed">([request] {
+        return parse(request);
+      })
+      .next<"ValidationFailed">(validate)
+      .next<"PricingFailed">(price);
+}
+
+auto authorize_sync(Request request)
+{
+  return prepare(request)
+      .next<"AuthorizationFailed">(authorize);
+}
+
+auto authorize_coroutine(Request request)
+{
+  return prepare(request)
+      .next<"AuthorizationFailed">(authorize_async);
+}
+```
+
+The first three stages compose into the async executor's synchronous prefix. The actual authorization task is created only after they succeed.
+
+**Nanoseconds per order**, reference measurements:
+
+| Scenario | Manual | Native monadic | Manual tagged | ryx match | ryx result |
+|---|---:|---:|---:|---:|---:|
+| Sync success | 27.36 | 32.72 | 27.19 | 30.50 | 31.58 |
+| Sync parse failure | 8.52 | 13.60 | 12.63 | 14.68 | 14.18 |
+| Sync credit rejected | 27.67 | 32.77 | 27.48 | 31.09 | 30.89 |
+| Async success | 56.55 | 60.25 | 57.57 | 62.93 | 58.04 |
+| Async parse failure | 33.44 | 38.76 | 33.87 | 33.32 | 35.74 |
+| Async credit rejected | 56.19 | 60.82 | 58.00 | 61.60 | 59.66 |
+
+The synchronous family makes zero heap allocations on all measured paths.
+
+The fast async authorization coroutine completes without external suspension. Its benchmark isolates coroutine and workflow overhead from network or timer latency. Real suspension behavior is exercised separately in the async storage benchmark and in the lifetime tests.
 
 ### Absolute and relative overhead
 
-These are the reported relative deltas from the latest batch run:
+Relative overhead makes sense alongside the absolute time. In the trading benchmark, a malformed packet costs the manual implementation only 5.88 ns. Another 1.29 ns is therefore 21.94% over that particular baseline.
 
-| Trading scenario | Match delta | Result delta |
+The following percentages are computed from the rounded reference timings.
+
+| Trading scenario | Match vs manual | Result vs manual |
 |---|---:|---:|
-| Order accepted | +8.67% | +10.67% |
-| No signal | +9.49% | +11.84% |
-| Malformed packet | +16.45% | +43.58% |
-| Risk rejected | +6.69% | +12.63% |
+| Order accepted | +15.50% | +25.00% |
+| No signal | +5.43% | +5.61% |
+| Malformed packet | +21.94% | +24.15% |
+| Risk rejected | +11.16% | +7.94% |
 
-| Synchronous payment scenario | Match delta | Result delta |
+| Payment scenario | Match vs manual | Result vs manual |
 |---|---:|---:|
-| Success | +14.1% | +14.9% |
-| Parse failure | +78.6% | +70.9% |
-| Credit rejected | +15.1% | +14.8% |
+| Sync success | +11.48% | +15.42% |
+| Sync parse failure | +72.30% | +66.43% |
+| Sync credit rejected | +12.36% | +11.64% |
+| Async success | +11.28% | +2.63% |
+| Async parse failure | -0.36% | +6.88% |
+| Async credit rejected | +9.63% | +6.18% |
 
-| Asynchronous payment scenario | Match delta | Result delta |
-|---|---:|---:|
-| Success | +1.0% | -0.9% |
-| Parse failure | +3.2% | +4.8% |
-| Credit rejected | +11.0% | +13.6% |
+In the fastest paths, there is very little domain computation against which to amortize a failure abstraction. The synchronous payment parse failure traverses just the first stage, adding 6.16 ns on the match path and 5.66 ns on the result path.
 
-The relative deltas come from the benchmark's reported values before rounding the displayed nanoseconds. Subtracting two displayed values can differ from the reported delta by 0.01 ns.
-
-The 43.58% result overhead on a malformed trading packet is an additional 2.72 ns on a 6.25 ns baseline. The 78.6% synchronous payment parse-failure overhead is 6.46 ns on an 8.22 ns baseline.
-
-In a workload entirely composed of operations this small, those percentages describe a real throughput difference. An application spending hundreds of milliseconds on a service call has a very different baseline.
+I include the short paths precisely because these are the cases where overhead is easiest to see. The percentages describe these benchmark operations and should be evaluated in the context of the actual workload.
 
 ### Translating the numbers into CPU budget
 
-I care about absolute time because it tells me whether I can afford the abstraction for a particular workload.
+In the accepted trading path, one thread executes about 39.94 million complete workflows per second with direct matching, versus 46.13 million with manual checks.
 
-For accepted trading orders, direct matching adds 1.98 ns per event. Assuming that delta remained representative across a hypothetical workload, the cumulative added CPU time would be:
+Assuming the 3.36 ns incremental cost remained representative over a larger batch, the additional serial CPU time would be:
 
-| Events | Additional CPU time at 1.98 ns/event |
+| Events | Additional CPU time |
 |---:|---:|
-| 1,000 | 1.98 µs |
-| 100,000 | 0.198 ms |
-| 1,000,000 | 1.98 ms |
-| 10,000,000 | 19.8 ms |
-| 40,000,000 | 79.2 ms |
+| 1,000 | 3.36 µs |
+| 100,000 | 0.336 ms |
+| 1,000,000 | 3.36 ms |
+| 10,000,000 | 33.6 ms |
+| 40,000,000 | 134.4 ms |
 
-At the measured throughput, a single thread processes roughly 40.35 million accepted-order events per second using match, versus 43.85 million with the manual implementation.
+For a path saturating a core with very little other work, that is a meaningful cost. The equivalent arithmetic for the 0.28 ns difference against handwritten tagged propagation is 0.28 ms per million events.
 
-That is a real difference for a matching engine saturating one core with this exact workload. For an application doing far heavier work per operation, the relative cost is determined by that application's total processing time.
+Using 7 ns as a rough scale reference:
 
-Using 7 ns as a scale reference rather than a universal overhead guarantee:
-
-| Application operation | 7 ns as a proportion of its latency |
+| Total operation latency | 7 ns as a proportion |
 |---|---:|
 | 100 ns | 7% |
 | 1 µs | 0.7% |
@@ -2567,149 +3413,115 @@ Using 7 ns as a scale reference rather than a universal overhead guarantee:
 | 100 ms | 0.000007% |
 | 500 ms | 0.0000014% |
 
-These are arithmetic illustrations. They are not measurements of additional application workloads.
+These are arithmetic examples. They do not imply a fixed 7 ns cost for arbitrary workloads.
 
 ### Batch latency versus individual latency
 
-The batch benchmark amortizes timing overhead across 500,000 events. Its median of five batch samples is the figure used for throughput.
+The primary timing measurement amortizes two clock reads over a large batch of events. Its output is a median of batch averages.
 
-The individual-event benchmark performs a clock measurement around each event. Its p50, p99, p99.9 and maximum include the clock reads themselves.
+The separate individual-event timing mode measures each operation. The reference accepted-order p99 figures were:
 
-For accepted orders, the latest run reports:
+| Implementation | p99 measured event latency (ns) |
+|---|---:|
+| Manual | 30 |
+| Native monadic | 41 |
+| Manual tagged | 55 |
+| ryx match | 46 |
+| ryx result | 42 |
 
-| Metric | Manual | Match | Result |
-|---|---:|---:|---:|
-| Batch ns/event | 22.81 | 24.78 | 25.24 |
-| Individual p50 | 24 | 26 | 27 |
-| Individual p99 | 33 | 35 | 34 |
-| Individual p99.9 | 83 | 49 | 81 |
-| Individual maximum | 193972 | 24650 | 27161 |
+Those measurements include clock reads and scheduling variability. The revised harness includes a clock-only reference and reports p50, p99, p99.9 and the observed maximum when invoked with `--tails`.
 
-A p99 of 35 ns means 99% of the individually measured match events finished at or below that measured threshold. It does not mean the entire application has a 35 ns worst-case latency.
-
-The maximum contains events that may have been interrupted or delayed by scheduling, CPU state changes or other measurement variability. The run's lower match maximum and p99.9 do not establish a general improvement in worst-case latency.
-
-For a real-time or latency-sensitive system, the relevant question is whether repeated runs under representative load meet its required distribution and worst-case budget.
-
-The risk-rejected path is also informative: its batch delta is 1.37 ns for match, while its individually measured p99 is 41 ns versus 33 ns for manual. The two measurement modes answer different questions.
+Percentiles are computed from distributions; subtracting the two reported p99 values does not isolate library overhead. For actual latency requirements I measure the workflow under the expected hardware, input distribution, compiler configuration and load.
 
 ### Why direct match can cost less than a materialized result
 
-Direct matching constructs a concrete failure on the failed path and calls its typed handler immediately.
+Direct matching can branch to the selected typed handler as soon as a stage fails. The executor creates that failure object and invokes the callback without first constructing the combined variant.
 
-A materialized result constructs the combined expected containing either the success value or its generated error variant. A consumer then inspects that result and, when necessary, discriminates the active variant alternative.
+Materialization produces the complete success/error representation. The consumer then examines its active branch and, if appropriate, visits the error variant.
 
-For a malformed trading packet, the batch figures are:
+For accepted orders the reference timings are 25.04 ns for match and 27.10 ns for materialization. On risk rejection, the result path takes 20.11 ns and match takes 20.71 ns. The compiler can generate different code for the two complete implementations.
 
-```text
-manual           6.25 ns
-ryx match        7.28 ns
-ryx result       8.98 ns
-```
-
-In this scenario, materialization takes 1.70 ns more than direct matching. This is a measured difference between complete implementations, not a separate isolated measurement of variant construction.
-
-The extra result representation is also visible in the asynchronous payment allocation figures. Result mode requests 128 more bytes per order than direct matching in every measured async scenario.
-
-The result terminal is useful when I need an owned result beyond the workflow. It is worth paying for that representation when the application needs it. If the terminal result is only going to be dispatched immediately, direct matching provides the shorter path.
-
-This doesn't mean match is always faster in every build. The measured async success result is 0.46 ns below manual in this run, and the synchronous parse-failure result path is faster than match. Small differences can depend on the compiler's generated code and measurement variation.
+My preference is direct matching when I know what to do with all the failures at that boundary. I use the result terminal when the typed outcome needs to be retained, transferred or transformed further.
 
 ### Coroutine allocations
 
-The async payment workload performs ordinary coroutine authorization without any external service delay.
+In the fast async payment workload the measured coroutine allocations are:
 
-In the success and credit-rejected paths, all three implementations make three allocation calls:
+| Scenario | Manual | Native monadic | Manual tagged | ryx match | ryx result |
+|---|---:|---:|---:|---:|---:|
+| Success | 3 / 264 B | 3 / 264 B | 3 / 280 B | 3 / 352 B | 3 / 416 B |
+| Parse failure | 2 / 208 B | 2 / 208 B | 2 / 224 B | 2 / 296 B | 2 / 360 B |
+| Credit rejected | 3 / 264 B | 3 / 264 B | 3 / 280 B | 3 / 352 B | 3 / 416 B |
 
-```text
-driver coroutine
-workflow coroutine
-authorization coroutine
-```
+The columns report allocation calls and **cumulative requested bytes per order**. The allocations on the success path are the driver, workflow and authorization coroutine frames. Early parse failure skips the authorization frame.
 
-The parse-failure path makes two allocation calls. The authorization coroutine is never started after parsing fails.
+Direct matching requests 88 more bytes per order than manual checks, and materialization requests 152 more bytes. The latter requests 64 more bytes than direct matching on the corresponding paths.
 
-The measured allocation count is the same for manual, direct match and materialized result. Adding ryx does not introduce an additional allocation call in these measured cases.
+There is no allocation per synchronous stage, and composing a nested chain does not automatically introduce another executor coroutine. A task-returning operation still needs valid coroutine storage. The compiler may elide coroutine allocations under suitable conditions.
 
-Their requested sizes differ:
+The byte counts include all measured allocations, rather than peak resident memory or the usable size after allocator rounding. A service holding thousands of concurrently suspended workflows needs to measure retained memory under its real suspension patterns.
 
-| Path | Match extra bytes over manual | Result extra bytes over manual | Result extra bytes over match |
-|---|---:|---:|---:|
-| Success | 96 | 224 | 128 |
-| Parse failure | 96 | 224 | 128 |
-| Credit rejected | 96 | 224 | 128 |
+### Simulated service latency
 
-The executor retains typed stage storage, the chain, handler state and the coroutine promise. Materializing a result changes the terminal output type to the combined expected and failure variant, which can increase the required frame storage.
+The delayed-payment experiment replaces external authorization latency with a blocking `std::this_thread::sleep_for()` inside the authorization task. It measures the complete request on the calling thread. There is no HTTP traffic or remote service.
 
-A larger coroutine frame can affect cache density and allocation traffic when a system has many concurrent in-flight operations.
+Median of three requests per implementation and configured delay, in milliseconds:
 
-Requested bytes are cumulative allocations for a measured order. They are not the maximum live memory, allocator overhead or a direct measurement of cache misses. Those require additional profiling.
+| Configured wait (ms) | Manual | ryx match | ryx result |
+|---:|---:|---:|---:|
+| 0 | 0.000156 | 0.000168 | 0.000178 |
+| 10 | 10.067715 | 10.127888 | 10.121403 |
+| 100 | 100.122428 | 100.126588 | 100.148232 |
+| 300 | 300.119370 | 300.124048 | 300.115172 |
+| 500 | 500.127358 | 500.205762 | 500.127980 |
+| 1,000 | 1000.274082 | 1000.196167 | 1000.208853 |
 
-For the successful async workload, my latest run measures:
+The no-delay measurements are 156 ns, 168 ns and 178 ns. The delayed measurements include sleep precision and operating-system wake-up variability.
 
-```text
-manual      54.34 ns   3 allocations   264 bytes
-match       54.86 ns   3 allocations   360 bytes
-result      53.87 ns   3 allocations   488 bytes
-```
+For the 500 ms workload, all implementations finish in approximately 500 ms. The test illustrates the size of local workflow overhead against service-scale waiting time. It does not measure a real asynchronous I/O implementation.
 
-The 0.53 ns match delta is small, but the additional 96 bytes are still real allocation traffic. In a memory-constrained workload I would consider both latency and frame size, rather than using one as a substitute for the other.
+### Context benchmark
 
-### Service delay experiment
+The [context benchmark](benchmarks/context.cpp) isolates context construction, failure propagation and rendering-independent consumption. It exercises empty context, short strings, a longer literal, nested scopes and mixed typed metadata. Success and failure are measured separately.
 
-The no-wait variant reports:
+Allocation counting uses a separate executable from the timing run. The program verifies the expected fields and a checksum so that it cannot simply discard the diagnostic result.
 
-```text
-manual     0.000099 ms =  99 ns
-match      0.000106 ms = 106 ns
-result     0.000136 ms = 136 ns
-```
+The current implementation is designed to keep the context-free case compact and avoid allocating a string solely to capture a short character array on successful paths. A long dynamic string, an explicitly attached vector or a custom object may allocate according to its own implementation.
 
-This is a different experiment and timing method from the fast-payment batch. It measures a median of three requests per delay setting, including overhead outside the underlying operations.
+The supplied reference timing tables do not include this track. I leave its numbers to a run of the actual benchmark; no estimate is substituted for a measurement.
 
-The deltas from the delayed experiment are:
+### Async terminal storage
 
-| Configured sleep | Match delta (ms) | Result delta (ms) |
-|---:|---:|---:|
-| 0 | +0.000007 | +0.000037 |
-| 10 | -0.043896 | +0.025195 |
-| 100 | -0.113134 | -0.004106 |
-| 300 | +0.053733 | +0.015339 |
-| 500 | +0.077460 | +0.034980 |
-| 1,000 | +0.038042 | +0.020334 |
+The [async storage benchmark](benchmarks/async_storage.cpp) makes an asynchronous operation produce payloads of 8, 128 and 1,024 bytes. Each case runs with immediate completion and with controlled suspension through the same ManualEvent mechanism used in the tests.
 
-The signs vary because this test includes timer precision and OS wake-up jitter. A negative elapsed-time difference doesn't imply ryx makes a payment service or operating system timer faster.
+A synchronous terminal can consume a small final result locally. If the result object exceeds 256 bytes or if its handler may suspend, retention rules keep the storage in the execution frame as required.
 
-The useful conclusion is the scale of the abstraction relative to the simulated service latency. All three modes take approximately the configured service delay.
+The benchmark measures both runtime and requested allocation bytes. Including actual suspension is important here: a synchronous-completion coroutine might be optimized differently from a coroutine that must preserve live objects across an external event.
+
+The source includes the storage benchmark but no reference measurements for this track. It can be run independently on the deployment compiler.
 
 ### What contributes to the remaining overhead?
 
-The implementation eliminates several costs before execution begins:
+The implementation removes several sources of work at the structural level.
 
-| Cost | How ryx addresses it |
+| Mechanism | Runtime consequence |
 |---|---|
-| Dynamic callback collection | Stages are embedded typed members. |
-| Per-stage type erasure | Callables retain their concrete type. |
-| Runtime tag lookup | Tags are template parameters. |
-| Runtime exhaustiveness checking | The compiler proves coverage. |
-| Intermediate error union across child workflows | Failure routes are shared. |
-| Extra coroutine at every child composition boundary | Nested stages share the outer executor. |
-| Heap-backed storage for every synchronous stage | The sync executor uses normal C++ call lifetimes. |
-| Eager merging of nested diagnostics | Context scopes link until a failure is collected. |
+| Embedded typed stages | No separately allocated operation graph. |
+| Concrete callable types | No mandatory std::function or dynamic dispatch per stage. |
+| Structural string template parameters | No runtime search for a matching tag. |
+| Compile-time tag set | Coverage is established before execution. |
+| Shared failure routing | Child chains need no intermediary generated outcome. |
+| Flattened asynchronous boundaries | Synchronous segments and nested chains avoid separate executor tasks. |
+| Direct terminal output construction | The async executor avoids an intermediate output move into the promise on synchronous terminal paths. |
+| Typed context storage | No mandatory context string vector on a context-free workflow. |
 
-There is still work at runtime: invoking a domain operation, checking its result branch, preserving live objects, constructing the selected failure and producing the terminal output.
+Execution still invokes the stages, checks their result discriminators and gives live objects the lifetime their consumers require. A materialized outcome has to be constructed, with its variant alternative on failure.
 
-Direct calls permit the compiler to inline functions and perform scalar replacement of aggregates. Small state objects can live in registers or disappear entirely.
-
-The compiler may retain additional moves, stack slots, register spills, non-inlined calls or variant discriminator handling. Which of those explains a particular nanosecond delta depends on the actual compiled workload.
-
-I don't attribute an exact number of nanoseconds to each instruction without an assembly comparison and a hardware-counter measurement of that workload. The benchmark establishes the end-to-end cost; the source establishes the mechanisms that avoid additional work.
+The compiler sees all stage and handler types. Depending on the surrounding code, it can inline calls, scalar-replace intermediate objects or eliminate whole objects that never need an address. A measurement of the complete workflow is more useful to me than counting C++ source statements.
 
 ### Inspecting optimized machine code
 
-Here is a minimal experiment on x86-64 with GCC 14.2, separate from the GCC 16.1 benchmark above. It demonstrates how the stage representation interacts with the optimizer.
-
-Both implementations perform two fallible operations with unsigned integer results:
+A small x86-64 GCC 14.2 experiment, built against the supplied headers, demonstrates what happens once the executor is fully inlined. These functions use two fallible operations with unsigned values.
 
 ```cpp
 using R = std::expected<unsigned, bool>;
@@ -2758,7 +3570,7 @@ unsigned tagged_lambda(unsigned x)
 }
 ```
 
-Under `-O3 -DNDEBUG -fno-exceptions -fno-rtti`, the two functions produced the same instruction sequence in this experiment (addresses omitted, Intel syntax):
+Under `-O3 -DNDEBUG -fno-exceptions -fno-rtti` the two functions emitted identical instructions, excluding addresses and alignment padding:
 
 ```asm
 mov     eax, 1
@@ -2773,38 +3585,41 @@ done:
 ret
 ```
 
-There is no allocation, dynamic dispatch, extra tag lookup, failure variant or retained chain object in that emitted function.
+No chain object, error variant, heap allocation or runtime tag dispatch survives in this emitted function. The tags have done their work in the compiler.
 
-Changing the second stage to a function pointer:
-
-```cpp
-.next<"B">(second)
-```
-
-produced a direct call to `second` and additional return-state handling in this compiler run. The function pointer remained statically known, but the compiler chose not to inline the call.
-
-That small example illustrates why I use conditional wording about optimized machine code. The library makes the stage and terminal types available to the compiler. Identical machine code is possible, but the optimizer decides which calls and state it can eliminate.
+The trading and payment benchmarks deliberately compile domain operations and workflows separately, which presents different inlining opportunities. The assembly experiment proves that this particular abstraction can disappear completely; the reference benchmark quantifies the whole separately compiled workflow.
 
 ### Object layout experiment
 
-Using the same x86-64 GCC 14.2 environment and the current headers, the following object sizes were observed:
+GCC 14.2, x86-64, libstdc++, using the supplied headers:
 
 | Object | sizeof |
 |---|---:|
-| Five-stage context-free chain with distinct stateless lambdas | 1 B |
+| Five-stage context-free chain of distinct stateless lambdas | 1 B |
 | Single-stage chain capturing an unsigned integer | 4 B |
-| Two-stage chain with a function pointer and otherwise empty callable | 8 B |
-| Single-stage stateless chain with one context string | 40 B |
-| `ryx::Failure<"A", bool>` | 32 B |
-| Same failure with a compile-time message | 32 B |
+| Two-stage chain with a function pointer and one stateless lambda | 8 B |
+| Stateless chain with inline `"starting client"` | 16 B |
+| Stateless chain with an owned `std::string("starting client")` | 32 B |
+| `ryx::Failure<"A", bool>` | 1 B |
+| Same failure with a compile-time message | 1 B |
+| Bool-cause failure with one owned string context field | 40 B |
 | `ryx::task<int>` | 8 B |
 | `ryx::task<int>::promise_type` | 24 B |
-| Five-alternative variant of bool-cause failures | 40 B |
-| `ryx::Result<unsigned, ...>` with that failure variant | 48 B |
+| Five-alternative variant of context-free bool-cause failures | 2 B |
+| `ryx::Result<unsigned, ...>` using that failure variant | 8 B |
 
-These figures are from an object-layout experiment, not the payment allocation measurements. The coroutine promise is just one portion of a complete coroutine frame. The chain object is just the description of its callbacks.
+The 1-byte plan is the minimum size of a complete object on this ABI. It does not describe the stack consumption of its operations. The 24-byte promise is only one part of a complete coroutine frame.
 
-They depend on the compiler, target ABI, payload types and standard library. The test suite includes layout equality checks for adding messages, rather than asserting that all platforms must have a particular byte size.
+The checks for message-size equality and context-free scalar failure layout also exist in the test suite. I measure concrete types on the target compiler rather than relying on a fixed layout for all C++ implementations.
 
+### Reproducing the measurements
 
-The full benchmark methodology and workloads are in [benchmarks/README.md](benchmarks/README.md).
+The [benchmark documentation](benchmarks/README.md) contains the complete methodology and commands. The harness covers trading and payments, allocation instrumentation, context and coroutine storage. Its audit mode uses compiler stack estimates, symbol sizes, disassembly and paired timing measurements.
+
+The timing run rotates the implementation order between batches. Allocation measurements run in separate instrumented processes. Paired deltas compare corresponding rounds and therefore need not equal the difference of the two rounded medians.
+
+See [run.py](benchmarks/run.py) and [audit.py](benchmarks/audit.py) for the actual compiler flags and tracks.
+
+## License
+
+[Apache License 2.0](LICENSE).
