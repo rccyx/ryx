@@ -1,0 +1,115 @@
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: >-
+      ${{ matrix.target.compiler }} (${{ matrix.target.arch }}, ${{ matrix.target.stl }},
+      -DCMAKE_BUILD_TYPE=${{ matrix.config }}
+      ${{ matrix.exceptions == 'off' && '-DDISABLE_EXCEPTIONS=ON' || '' }}
+      ${{ matrix.target.compiler == 'gcc-14' && matrix.config == 'Debug' && (matrix.exceptions == 'off' && 'just no-exceptions' || 'just test') || '-DCMAKE_CXX_STANDARD=23' }}
+      ${{ !(matrix.target.compiler == 'gcc-14' && matrix.config == 'Debug') && matrix.exceptions == 'off' && format('-DCMAKE_CXX_FLAGS=0', matrix.target.flags_off) || '' }}
+      ${{ matrix.exceptions == 'on' && matrix.target.flags_on != '' && format('-DCMAKE_CXX_FLAGS=0', matrix.target.flags_on) || '' }})
+    runs-on: ${{ matrix.target.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [Debug, Release]
+        exceptions: ['on', 'off']
+        target:
+          - runner: ubuntu-24.04
+            compiler: 'gcc-14'
+            arch: 'x86_64'
+            stl: 'libstdc++'
+            flags_on: ''
+            flags_off: '-fno-exceptions -fno-rtti'
+          - runner: ubuntu-26.04
+            compiler: 'gcc-15'
+            arch: 'x86_64'
+            stl: 'libstdc++'
+            flags_on: ''
+            flags_off: '-fno-exceptions -fno-rtti'
+          - runner: ubuntu-26.04
+            compiler: 'gcc-16'
+            arch: 'x86_64'
+            stl: 'libstdc++'
+            flags_on: ''
+            flags_off: '-fno-exceptions -fno-rtti'
+          - runner: ubuntu-24.04
+            compiler: 'clang-19'
+            arch: 'x86_64'
+            stl: 'libstdc++'
+            flags_on: '-stdlib=libstdc++'
+            flags_off: '-stdlib=libstdc++ -fno-exceptions -fno-rtti'
+          - runner: ubuntu-26.04
+            compiler: 'clang-22'
+            arch: 'x86_64'
+            stl: 'libstdc++'
+            flags_on: '-stdlib=libstdc++'
+            flags_off: '-stdlib=libstdc++ -fno-exceptions -fno-rtti'
+          - runner: ubuntu-24.04
+            compiler: 'clang-18'
+            arch: 'x86_64'
+            stl: 'libc++'
+            flags_on: '-stdlib=libc++'
+            flags_off: '-stdlib=libc++ -fno-exceptions -fno-rtti'
+          - runner: ubuntu-26.04
+            compiler: 'clang-22'
+            arch: 'x86_64'
+            stl: 'libc++'
+            flags_on: '-stdlib=libc++'
+            flags_off: '-stdlib=libc++ -fno-exceptions -fno-rtti'
+          - runner: ubuntu-26.04-arm
+            compiler: 'gcc-16'
+            arch: 'arm64'
+            stl: 'libstdc++'
+            flags_on: ''
+            flags_off: '-fno-exceptions -fno-rtti'
+          - runner: ubuntu-26.04-arm
+            compiler: 'clang-22'
+            arch: 'arm64'
+            stl: 'libstdc++'
+            flags_on: '-stdlib=libstdc++'
+            flags_off: '-stdlib=libstdc++ -fno-exceptions -fno-rtti'
+          - runner: ubuntu-26.04-arm
+            compiler: 'clang-22'
+            arch: 'arm64'
+            stl: 'libc++'
+            flags_on: '-stdlib=libc++'
+            flags_off: '-stdlib=libc++ -fno-exceptions -fno-rtti'
+    steps:
+      - name: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: base runner
+        uses: ./.github/actions/base-runner
+        with:
+          compiler: ${{ matrix.target.compiler }}
+          arch: ${{ matrix.target.arch }}
+          stl: ${{ matrix.target.stl }}
+      - name: install just
+        if: matrix.target.compiler == 'gcc-14' && matrix.config == 'Debug'
+        shell: bash
+        run: command -v just >/dev/null || sudo apt-get install -y --no-install-recommends just
+      - name: test default recipe
+        if: matrix.target.compiler == 'gcc-14' && matrix.config == 'Debug'
+        shell: bash
+        env:
+          RECIPE: ${{ matrix.exceptions == 'off' && 'no-exceptions' || 'test' }}
+          CMAKE_BUILD_PARALLEL_LEVEL: '2'
+          CTEST_NO_TESTS_ACTION: error
+        run: just "$RECIPE"
+      - name: test
+        if: matrix.target.compiler != 'gcc-14' || matrix.config != 'Debug'
+        uses: ./.github/actions/test
+        with:
+          config: ${{ matrix.config }}
+          options: >-
+            -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DCMAKE_CXX_STANDARD=23
+            ${{ matrix.exceptions == 'off' && '-DDISABLE_EXCEPTIONS=ON' || '' }}
+          flags: ${{ matrix.exceptions == 'off' && matrix.target.flags_off || matrix.target.flags_on }}
