@@ -1,0 +1,148 @@
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: clang-22 (x86_64, libc++, -DSANITIZER=address / -DSANITIZER=undefined, just sanitizers)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env:
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+      LSAN_OPTIONS: exitcode=23
+      TSAN_OPTIONS: halt_on_error=1
+      MSAN_OPTIONS: halt_on_error=1
+      CXXFLAGS: -stdlib=libc++
+      CMAKE_BUILD_PARALLEL_LEVEL: '2'
+      CTEST_NO_TESTS_ACTION: error
+    steps:
+      - &id001
+        name: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: base runner
+        uses: ./.github/actions/base-runner
+        with:
+          compiler: clang-22
+          arch: x86_64
+          stl: libc++
+      - name: install just
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v just >/dev/null || sudo apt-get install -y --no-install-recommends just
+          echo /usr/lib/llvm-22/bin >> "$GITHUB_PATH"
+      - name: sanitizers
+        run: just sanitizers
+  run:
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-26.04
+            compiler: clang-22
+            arch: x86_64
+            stl: libc++
+            config: Debug
+            options: -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_STANDARD=23
+            flags: -stdlib=libc++ -fsanitize=leak -fno-omit-frame-pointer
+            linker_flags: ''
+            mode: leak
+            recipe: ''
+            label: clang-22 (x86_64, libc++, -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_STANDARD=23 -DCMAKE_CXX_FLAGS=-stdlib=libc++ -fsanitize=leak -fno-omit-frame-pointer)
+          - runner: ubuntu-26.04
+            compiler: clang-22
+            arch: x86_64
+            stl: libc++
+            config: Debug
+            options: -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_STANDARD=23
+            flags: -stdlib=libc++ -fsanitize=thread -fno-omit-frame-pointer
+            linker_flags: ''
+            mode: thread
+            recipe: ''
+            label: clang-22 (x86_64, libc++, -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_STANDARD=23 -DCMAKE_CXX_FLAGS=-stdlib=libc++ -fsanitize=thread -fno-omit-frame-pointer)
+          - runner: ubuntu-26.04-arm
+            compiler: clang-22
+            arch: arm64
+            stl: libc++
+            config: Debug
+            options: -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_STANDARD=23 -DSANITIZER=address
+            flags: -stdlib=libc++
+            linker_flags: ''
+            mode: ''
+            recipe: ''
+            label: clang-22 (arm64, libc++, -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_STANDARD=23 -DSANITIZER=address -DCMAKE_CXX_FLAGS=-stdlib=libc++)
+          - runner: ubuntu-26.04-arm
+            compiler: clang-22
+            arch: arm64
+            stl: libc++
+            config: Debug
+            options: -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_STANDARD=23 -DSANITIZER=undefined
+            flags: -stdlib=libc++
+            linker_flags: ''
+            mode: ''
+            recipe: ''
+            label: clang-22 (arm64, libc++, -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_STANDARD=23 -DSANITIZER=undefined -DCMAKE_CXX_FLAGS=-stdlib=libc++)
+    steps:
+      - *id001
+      - &id002
+        name: base runner
+        uses: ./.github/actions/base-runner
+        with:
+          compiler: ${{ matrix.compiler }}
+          stl: ${{ matrix.stl }}
+          arch: ${{ matrix.arch }}
+      - &id003
+        name: test
+        uses: ./.github/actions/test
+        with:
+          config: ${{ matrix.config }}
+          options: ${{ matrix.options }}
+          flags: ${{ matrix.flags }}
+          linker-flags: ${{ matrix.linker_flags }}
+      - name: concurrent chains
+        if: matrix.mode == 'thread'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S .github/fixtures/threaded -B build/ci-threaded -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_STANDARD=23 -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DRYX_SOURCE=$GITHUB_WORKSPACE"
+          cmake --build build/ci-threaded --parallel 2
+          ctest --test-dir build/ci-threaded --output-on-failure --no-tests=error
+    env: &id004
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+      LSAN_OPTIONS: exitcode=23
+      TSAN_OPTIONS: halt_on_error=1
+      MSAN_OPTIONS: halt_on_error=1
+  memory:
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-26.04
+            compiler: clang-22
+            arch: x86_64
+            stl: libc++
+            config: Debug
+            options: -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_STANDARD=23
+            flags: -stdlib=libc++ -fsanitize=memory -fno-omit-frame-pointer
+            linker_flags: ''
+            mode: memory
+            recipe: ''
+            label: clang-22 (x86_64, libc++, -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_STANDARD=23 -DCMAKE_CXX_FLAGS=-stdlib=libc++ -fsanitize=memory -fno-omit-frame-pointer)
+    steps:
+      - *id001
+      - *id002
+      - *id003
+    continue-on-error: true
+    env: *id004
