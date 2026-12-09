@@ -1,0 +1,92 @@
+name: CI
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  format:
+    uses: ./.github/workflows/on-workflow-call-format.yml
+
+  lint:
+    needs:
+      - format
+    uses: ./.github/workflows/on-workflow-call-lint.yml
+
+  linux:
+    needs:
+      - format
+    uses: ./.github/workflows/on-workflow-call-test-linux.yml
+
+  macos:
+    needs:
+      - format
+    uses: ./.github/workflows/on-workflow-call-test-macos.yml
+
+  windows:
+    needs:
+      - format
+    uses: ./.github/workflows/on-workflow-call-test-windows.yml
+
+  configurations:
+    needs:
+      - format
+    uses: ./.github/workflows/on-workflow-call-test-configurations.yml
+
+  standards:
+    needs:
+      - format
+    uses: ./.github/workflows/on-workflow-call-test-standards.yml
+
+  headers:
+    needs:
+      - format
+    uses: ./.github/workflows/on-workflow-call-test-headers.yml
+
+  consumers:
+    needs:
+      - format
+    uses: ./.github/workflows/on-workflow-call-test-consumers.yml
+
+  install:
+    needs:
+      - format
+    uses: ./.github/workflows/on-workflow-call-install.yml
+
+  sanitizers:
+    needs:
+      - format
+    uses: ./.github/workflows/on-workflow-call-sanitizers.yml
+
+  green:
+    if: always()
+    needs:
+      - format
+      - lint
+      - linux
+      - macos
+      - windows
+      - configurations
+      - standards
+      - headers
+      - consumers
+      - install
+      - sanitizers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: require every check
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -c 'import json, os, sys; sys.exit(any(job["result"] != "success" for job in json.loads(os.environ["RESULTS"]).values()))'
