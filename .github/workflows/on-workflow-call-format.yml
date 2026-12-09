@@ -1,0 +1,30 @@
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - name: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: base runner
+        uses: ./.github/actions/base-runner
+        with:
+          compiler: clang-21
+          arch: x86_64
+          stl: libstdc++
+      - name: install tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends clang-format-21 clang-tidy-21 clang-tools-21 cppcheck
+          command -v just >/dev/null || sudo apt-get install -y --no-install-recommends just
+          echo /usr/lib/llvm-21/bin >> "$GITHUB_PATH"
+      - name: format-check
+        run: just format-check
