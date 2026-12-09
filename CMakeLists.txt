@@ -1,7 +1,7 @@
 # require cmake 3.25+ for PROJECT_IS_TOP_LEVEL, cxx_std_23, and preset v6 support.
 cmake_minimum_required(VERSION 3.25)
 
-# declare project name and restrict enabled languages to c++ only (skips c compiler checks).
+# declare project name and restrict enabled languages to C++ only (skips c compiler checks).
 project(ryx LANGUAGES CXX)
 
 # provides standard cross-platform install directories (CMAKE_INSTALL_INCLUDEDIR, CMAKE_INSTALL_LIBDIR).
@@ -12,7 +12,7 @@ add_library(ryx INTERFACE)
 # create namespaced alias ryx::ryx so local builds and find_package() consumers use identical syntax.
 add_library(ryx::ryx ALIAS ryx)
 
-# require c++23 (<expected>, <coroutine>, and structural string-literal NTTPs like ryx's "Tag".
+# require C++23 (<expected>, <coroutine>, and structural string-literal NTTPs like ryx's "Tag".
 target_compile_features(ryx INTERFACE cxx_std_23)
 
 # expose include/ during local development builds and the installed include dir after cmake --install.
@@ -35,7 +35,9 @@ install(EXPORT ryxTargets
 # guard all developer tooling, warnings, sanitizers, and tests so they never leak into downstream consumers.
 if(PROJECT_IS_TOP_LEVEL)
   # disable compiler-specific extensions (-std=c++23 instead of -std=gnu++23) for strict portability.
-  set(CMAKE_CXX_EXTENSIONS OFF)
+  if(NOT DEFINED CMAKE_CXX_EXTENSIONS)
+    set(CMAKE_CXX_EXTENSIONS OFF)
+  endif()
 
   # opt-in cache toggles controlled by CMakePresets.json.
   option(ENABLE_CLANG_TIDY "run clang-tidy static analysis during test compilation" OFF)
@@ -68,7 +70,7 @@ if(PROJECT_IS_TOP_LEVEL)
     )
   endif()
 
-  # strip c++ exceptions and rtti globally.
+  # strip C++ exceptions and RTTI globally.
   if(DISABLE_EXCEPTIONS)
     if(MSVC)
       # /EHs-c-: disable synchronous and extern "C" exceptions; /GR-: disable runtime type info (dynamic_cast/typeid).
