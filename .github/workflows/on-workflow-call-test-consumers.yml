@@ -1,0 +1,229 @@
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-26.04
+            compiler: gcc-16
+            arch: x86_64
+            stl: libstdc++
+            config: Release
+            options: ''
+            flags: ''
+            linker_flags: ''
+            mode: fetch-content
+            recipe: ''
+            label: gcc-16 (x86_64, libstdc++, fetch-content)
+          - runner: ubuntu-26.04
+            compiler: gcc-16
+            arch: x86_64
+            stl: libstdc++
+            config: Release
+            options: ''
+            flags: ''
+            linker_flags: ''
+            mode: add-subdirectory
+            recipe: ''
+            label: gcc-16 (x86_64, libstdc++, add-subdirectory)
+          - runner: ubuntu-26.04
+            compiler: gcc-16
+            arch: x86_64
+            stl: libstdc++
+            config: Release
+            options: ''
+            flags: ''
+            linker_flags: ''
+            mode: direct-include
+            recipe: ''
+            label: gcc-16 (x86_64, libstdc++, direct-include)
+          - runner: ubuntu-26.04
+            compiler: gcc-16
+            arch: x86_64
+            stl: libstdc++
+            config: Release
+            options: ''
+            flags: ''
+            linker_flags: ''
+            mode: static-consumer
+            recipe: ''
+            label: gcc-16 (x86_64, libstdc++, static-consumer)
+          - runner: ubuntu-26.04
+            compiler: gcc-16
+            arch: x86_64
+            stl: libstdc++
+            config: Release
+            options: ''
+            flags: ''
+            linker_flags: ''
+            mode: shared-consumer
+            recipe: ''
+            label: gcc-16 (x86_64, libstdc++, shared-consumer)
+          - runner: ubuntu-26.04
+            compiler: gcc-16
+            arch: x86_64
+            stl: libstdc++
+            config: Release
+            options: ''
+            flags: ''
+            linker_flags: ''
+            mode: multi-tu
+            recipe: ''
+            label: gcc-16 (x86_64, libstdc++, multi-tu)
+          - runner: macos-15
+            compiler: apple-clang
+            arch: arm64
+            stl: libc++
+            config: Release
+            options: ''
+            flags: ''
+            linker_flags: ''
+            mode: fetch-content
+            recipe: ''
+            label: apple-clang (arm64, libc++, fetch-content)
+          - runner: macos-15
+            compiler: apple-clang
+            arch: arm64
+            stl: libc++
+            config: Release
+            options: ''
+            flags: ''
+            linker_flags: ''
+            mode: add-subdirectory
+            recipe: ''
+            label: apple-clang (arm64, libc++, add-subdirectory)
+          - runner: macos-15
+            compiler: apple-clang
+            arch: arm64
+            stl: libc++
+            config: Release
+            options: ''
+            flags: ''
+            linker_flags: ''
+            mode: direct-include
+            recipe: ''
+            label: apple-clang (arm64, libc++, direct-include)
+          - runner: macos-15
+            compiler: apple-clang
+            arch: arm64
+            stl: libc++
+            config: Release
+            options: ''
+            flags: ''
+            linker_flags: ''
+            mode: static-consumer
+            recipe: ''
+            label: apple-clang (arm64, libc++, static-consumer)
+          - runner: macos-15
+            compiler: apple-clang
+            arch: arm64
+            stl: libc++
+            config: Release
+            options: ''
+            flags: ''
+            linker_flags: ''
+            mode: shared-consumer
+            recipe: ''
+            label: apple-clang (arm64, libc++, shared-consumer)
+          - runner: macos-15
+            compiler: apple-clang
+            arch: arm64
+            stl: libc++
+            config: Release
+            options: ''
+            flags: ''
+            linker_flags: ''
+            mode: multi-tu
+            recipe: ''
+            label: apple-clang (arm64, libc++, multi-tu)
+          - runner: windows-2025-vs2026
+            compiler: msvc
+            arch: x86_64
+            stl: msvc-stl
+            config: Release
+            options: ''
+            flags: ''
+            linker_flags: ''
+            mode: fetch-content
+            recipe: ''
+            label: msvc (x86_64, msvc-stl, fetch-content)
+          - runner: windows-2025-vs2026
+            compiler: msvc
+            arch: x86_64
+            stl: msvc-stl
+            config: Release
+            options: ''
+            flags: ''
+            linker_flags: ''
+            mode: add-subdirectory
+            recipe: ''
+            label: msvc (x86_64, msvc-stl, add-subdirectory)
+          - runner: windows-2025-vs2026
+            compiler: msvc
+            arch: x86_64
+            stl: msvc-stl
+            config: Release
+            options: ''
+            flags: ''
+            linker_flags: ''
+            mode: direct-include
+            recipe: ''
+            label: msvc (x86_64, msvc-stl, direct-include)
+          - runner: windows-2025-vs2026
+            compiler: msvc
+            arch: x86_64
+            stl: msvc-stl
+            config: Release
+            options: ''
+            flags: ''
+            linker_flags: ''
+            mode: static-consumer
+            recipe: ''
+            label: msvc (x86_64, msvc-stl, static-consumer)
+          - runner: windows-2025-vs2026
+            compiler: msvc
+            arch: x86_64
+            stl: msvc-stl
+            config: Release
+            options: ''
+            flags: ''
+            linker_flags: ''
+            mode: shared-consumer
+            recipe: ''
+            label: msvc (x86_64, msvc-stl, shared-consumer)
+          - runner: windows-2025-vs2026
+            compiler: msvc
+            arch: x86_64
+            stl: msvc-stl
+            config: Release
+            options: ''
+            flags: ''
+            linker_flags: ''
+            mode: multi-tu
+            recipe: ''
+            label: msvc (x86_64, msvc-stl, multi-tu)
+    steps:
+      - name: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: base runner
+        uses: ./.github/actions/base-runner
+        with:
+          compiler: ${{ matrix.compiler }}
+          stl: ${{ matrix.stl }}
+          arch: ${{ matrix.arch }}
+      - name: consumer
+        uses: ./.github/actions/consumer
+        with:
+          mode: ${{ matrix.mode }}
+          flags: ${{ matrix.flags }}

@@ -1,0 +1,97 @@
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  
+jobs:
+  run:
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-26.04
+            compiler: gcc-16
+            arch: x86_64
+            stl: libstdc++
+            config: Release
+            options: ''
+            flags: ''
+            linker_flags: ''
+            mode: find-package
+            recipe: ''
+            label: gcc-16 (x86_64, libstdc++, find-package)
+          - runner: ubuntu-26.04
+            compiler: gcc-16
+            arch: x86_64
+            stl: libstdc++
+            config: Release
+            options: ''
+            flags: ''
+            linker_flags: ''
+            mode: relocatable-install
+            recipe: ''
+            label: gcc-16 (x86_64, libstdc++, relocatable-install)
+          - runner: macos-15
+            compiler: apple-clang
+            arch: arm64
+            stl: libc++
+            config: Release
+            options: ''
+            flags: ''
+            linker_flags: ''
+            mode: find-package
+            recipe: ''
+            label: apple-clang (arm64, libc++, find-package)
+          - runner: macos-15
+            compiler: apple-clang
+            arch: arm64
+            stl: libc++
+            config: Release
+            options: ''
+            flags: ''
+            linker_flags: ''
+            mode: relocatable-install
+            recipe: ''
+            label: apple-clang (arm64, libc++, relocatable-install)
+          - runner: windows-2025-vs2026
+            compiler: msvc
+            arch: x86_64
+            stl: msvc-stl
+            config: Release
+            options: ''
+            flags: ''
+            linker_flags: ''
+            mode: find-package
+            recipe: ''
+            label: msvc (x86_64, msvc-stl, find-package)
+          - runner: windows-2025-vs2026
+            compiler: msvc
+            arch: x86_64
+            stl: msvc-stl
+            config: Release
+            options: ''
+            flags: ''
+            linker_flags: ''
+            mode: relocatable-install
+            recipe: ''
+            label: msvc (x86_64, msvc-stl, relocatable-install)
+    steps:
+      - name: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: base runner
+        uses: ./.github/actions/base-runner
+        with:
+          compiler: ${{ matrix.compiler }}
+          stl: ${{ matrix.stl }}
+          arch: ${{ matrix.arch }}
+      - name: consumer
+        uses: ./.github/actions/consumer
+        with:
+          mode: ${{ matrix.mode }}
+          flags: ${{ matrix.flags }}

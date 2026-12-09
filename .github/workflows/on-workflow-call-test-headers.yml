@@ -1,0 +1,77 @@
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-26.04
+            compiler: gcc-16
+            arch: x86_64
+            stl: libstdc++
+            config: Release
+            options: ''
+            flags: ''
+            linker_flags: ''
+            mode: standalone-headers
+            recipe: ''
+            label: gcc-16 (x86_64, libstdc++, standalone-headers)
+          - runner: macos-15
+            compiler: apple-clang
+            arch: arm64
+            stl: libc++
+            config: Release
+            options: ''
+            flags: ''
+            linker_flags: ''
+            mode: standalone-headers
+            recipe: ''
+            label: apple-clang (arm64, libc++, standalone-headers)
+          - runner: windows-2025-vs2026
+            compiler: msvc
+            arch: x86_64
+            stl: msvc-stl
+            config: Release
+            options: ''
+            flags: ''
+            linker_flags: ''
+            mode: standalone-headers
+            recipe: ''
+            label: msvc (x86_64, msvc-stl, standalone-headers)
+    steps:
+      - name: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: base runner
+        uses: ./.github/actions/base-runner
+        with:
+          compiler: ${{ matrix.compiler }}
+          stl: ${{ matrix.stl }}
+          arch: ${{ matrix.arch }}
+      - name: standalone headers
+        shell: bash
+        env:
+          FLAGS: ${{ matrix.flags }}
+          MSYS2_ARG_CONV_EXCL: '*'
+        run: |
+          set -euo pipefail
+          args=(-DCMAKE_CXX_STANDARD=23 -DCMAKE_CXX_STANDARD_REQUIRED=ON -DCMAKE_CXX_EXTENSIONS=OFF -DCMAKE_BUILD_TYPE=Release)
+          if [[ -n "$FLAGS" ]]; then
+            args+=("-DCMAKE_CXX_FLAGS=$FLAGS")
+          fi
+          source_dir="$(pwd -P)"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            source_dir="$(cygpath -m "$source_dir")"
+          fi
+          cmake -S .github/fixtures/headers -B build/ci-headers "${args[@]}" "-DRYX_SOURCE=$source_dir"
+          cmake --build build/ci-headers --config Release --parallel 2
+          ctest --test-dir build/ci-headers -C Release --output-on-failure --no-tests=error
