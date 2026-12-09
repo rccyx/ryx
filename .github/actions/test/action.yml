@@ -1,0 +1,45 @@
+name: test
+description: configure, build and run existing ryx tests
+inputs:
+  config:
+    description: debug or release
+    required: true
+  options:
+    description: cmake cache options
+    required: true
+  flags:
+    description: additional C++ compiler flags
+    default: ""
+  linker-flags:
+    description: additional executable linker flags
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: configure
+      shell: bash
+      env:
+        OPTIONS: ${{ inputs.options }}
+        FLAGS: ${{ inputs.flags }}
+        LINKER_FLAGS: ${{ inputs.linker-flags }}
+        MSYS2_ARG_CONV_EXCL: "*"
+      run: |
+        set -euo pipefail
+        read -r -a args <<< "$OPTIONS"
+        if [[ -n "$FLAGS" ]]; then
+          args+=("-DCMAKE_CXX_FLAGS=$FLAGS")
+        fi
+        if [[ -n "$LINKER_FLAGS" ]]; then
+          args+=("-DCMAKE_EXE_LINKER_FLAGS=$LINKER_FLAGS")
+        fi
+        cmake --preset test -DCMAKE_CXX_STANDARD_REQUIRED=ON "${args[@]}"
+    - name: build
+      shell: bash
+      env:
+        CONFIG: ${{ inputs.config }}
+      run: cmake --build --preset test --config "$CONFIG" --parallel 2
+    - name: test
+      shell: bash
+      env:
+        CONFIG: ${{ inputs.config }}
+      run: ctest --preset test -C "$CONFIG" --no-tests=error
