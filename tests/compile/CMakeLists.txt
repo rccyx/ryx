@@ -1,3 +1,7 @@
+if(NOT DEFINED CMAKE_CXX_STANDARD)
+  set(CMAKE_CXX_STANDARD 23)
+endif()
+
 function(expect_rejections source diagnostic)
   foreach(scenario IN LISTS ARGN)
     try_compile(compiled
@@ -5,9 +9,9 @@ function(expect_rejections source diagnostic)
       NO_CACHE
       COMPILE_DEFINITIONS "-D${scenario}"
       CMAKE_FLAGS "-DINCLUDE_DIRECTORIES=${PROJECT_SOURCE_DIR}/include"
-      CXX_STANDARD 23
+      CXX_STANDARD ${CMAKE_CXX_STANDARD}
       CXX_STANDARD_REQUIRED ON
-      CXX_EXTENSIONS OFF
+      CXX_EXTENSIONS ${CMAKE_CXX_EXTENSIONS}
       OUTPUT_VARIABLE build_log
     )
     if(compiled OR NOT build_log MATCHES "${diagnostic}")
