@@ -17,10 +17,12 @@ add_ryx_tests(
   failure/typed_causes.cpp
   lifetime/async_child_borrows_parent_storage.cpp
   lifetime/cancellation.cpp
+  lifetime/shared_faults.cpp
   lifetime/immovable_values.cpp
   lifetime/sync_match_borrows_storage.cpp
   lifetime/terminal_arguments.cpp
   outcome/async_conversion.cpp
+  outcome/construction.cpp
   outcome/payload_forwarding.cpp
   outcome/sync_terminals.cpp
 )
