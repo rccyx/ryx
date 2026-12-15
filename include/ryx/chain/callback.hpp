@@ -5,8 +5,20 @@
 
 #include <functional>
 #include <type_traits>
+#include <utility>
 
 namespace ryx::detail {
+
+template <auto Fn> struct StaticCall
+{
+  template <class... Args>
+    requires std::is_invocable_v<decltype((Fn)), Args...>
+  constexpr decltype(auto) operator()(Args&&... args) const
+      noexcept(std::is_nothrow_invocable_v<decltype((Fn)), Args...>)
+  {
+    return std::invoke(Fn, std::forward<Args>(args)...);
+  }
+};
 
 struct Unit
 {

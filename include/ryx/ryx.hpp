@@ -23,8 +23,12 @@ template <FixedString Tag, class Fn> [[nodiscard]] auto run(Fn&& fn)
 {
   using Operation = detail::Tagged<Tag, std::decay_t<Fn>, detail::ValueSlot<void>>;
   using FirstStage = detail::Stage<detail::Start, Operation>;
-  return detail::Chain(
-      FirstStage{.previous = {}, .operation = {std::forward<Fn>(fn)}});
+  return detail::Chain<FirstStage>::build(detail::Start{}, std::forward<Fn>(fn));
+}
+
+template <FixedString Tag, auto Fn> [[nodiscard]] auto run()
+{
+  return run<Tag>(detail::StaticCall<Fn>{});
 }
 
 template <FixedString Tag, class Fn> [[nodiscard]] auto on(Fn&& fn)

@@ -4,21 +4,37 @@
 #include "ryx/chain/callback.hpp"
 #include "ryx/chain/context.hpp"
 #include "ryx/chain/execute/async.hpp"
-#include "ryx/chain/execute/frames.hpp"
 #include "ryx/chain/execute/sync.hpp"
 #include "ryx/chain/match.hpp"
 #include "ryx/chain/stage.hpp"
 #include "ryx/failure.hpp"
-#include "ryx/held.hpp"
 #include "ryx/result.hpp"
 #include "ryx/task.hpp"
 
 #include <expected>
-#include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 
 namespace ryx::detail {
+
+template <class Outcome> struct OutcomeFailure
+{
+  template <class Fault> Outcome operator()(Fault& failure) const
+  {
+    return Outcome(std::unexpect, std::move(failure));
+  }
+
+  template <class Operation, class Returned, class Scope>
+    requires(!std::is_trivially_move_constructible_v<
+             typename Operation::template ScopedFault<Scope>>)
+  Outcome from(Returned& returned, Scope context) const
+  {
+    using Value = FaultValue<Operation, Returned, Scope>;
+    return Outcome(std::unexpect, std::in_place_type<typename Value::Fault>,
+                   Value{.returned = returned, .context = context});
+  }
+};
 
 template <class Tail, class Frames = std::tuple<>> class Chain
 {
@@ -32,7 +48,7 @@ public:
   using Outcome = typename Failures::template Outcome<Payload>;
 
 private:
-  template <class> friend struct AsyncExecutor;
+  friend struct AsyncExecutor;
   template <class, class, class, bool> friend struct StageFrame;
   friend struct SyncExecutor;
   using LastStage = Tail;
@@ -44,8 +60,34 @@ private:
   [[no_unique_address]] Frames _frames;
 
 public:
+  template <class Previous, class Fn>
+  static Chain build(Previous&& previous, Fn&& fn, Frames&& frames = {})
+  {
+    // GCC scalar-replaces the temporary aggregate more effectively for
+    // trivial captures
+    // observable moves still need direct construction
+    if constexpr (std::is_trivially_move_constructible_v<Tail>) {
+      return Chain(Tail{.previous = std::forward<Previous>(previous),
+                        .operation = {std::forward<Fn>(fn)}},
+                   std::move(frames));
+    }
+    else {
+      return Chain(std::in_place, std::forward<Previous>(previous),
+                   std::forward<Fn>(fn), std::move(frames));
+    }
+  }
+
   explicit Chain(Tail&& tail, Frames&& frames = {})
       : _tail(std::move(tail))
+      , _frames(std::move(frames))
+  {
+  }
+
+  template <class Previous, class Fn>
+  explicit Chain(std::in_place_t, Previous&& previous, Fn&& fn,
+                 Frames&& frames = {})
+      : _tail{.previous = std::forward<Previous>(previous),
+              .operation = {std::forward<Fn>(fn)}}
       , _frames(std::move(frames))
   {
   }
@@ -60,6 +102,11 @@ public:
   template <FixedString Tag, class Fn> [[nodiscard]] auto next(Fn&& fn) &&
   {
     return _append<Tagged<Tag, std::decay_t<Fn>, Value>>(std::forward<Fn>(fn));
+  }
+
+  template <FixedString Tag, auto Fn> [[nodiscard]] auto next() &&
+  {
+    return std::move(*this).template next<Tag>(StaticCall<Fn>{});
   }
 
   template <class Fn> [[nodiscard]] auto next(Fn&& fn) &&
@@ -79,10 +126,9 @@ public:
       static_assert(!Message.view().empty(), "ryx msg must not be empty");
       using Next = Stage<decltype(_tail.previous),
                          typename Op::template WithMessage<Message>>;
-      return Chain<Next, Frames>(
-          Next{.previous = std::move(_tail.previous),
-               .operation = {std::move(_tail.operation.fn)}},
-          std::move(_frames));
+      return Chain<Next, Frames>::build(std::move(_tail.previous),
+                                        std::move(_tail.operation.fn),
+                                        std::move(_frames));
     }
   }
 
@@ -117,22 +163,19 @@ public:
   }
 
   template <class OnValue, class... Arms>
-  auto match(OnValue on_value, Arms... arms) &&
+  auto match(OnValue&& on_value, Arms&&... arms) &&
   {
-    constexpr bool COVERED = Failures::template COVERS<Arms...>;
+    constexpr bool COVERED = Failures::template COVERS<std::decay_t<Arms>...>;
     static_assert(COVERED, "ryx match requires exactly one on arm per tag");
     if constexpr (COVERED) {
-      using OnFailure = MatchArms<Arms...>;
+      using OnFailure = MatchArms<std::decay_t<Arms>...>;
       using Output =
-          decltype(_match_return<Value, OnValue, OnFailure>(Failures{}));
-
-      auto call_on_value =
-          [fn = std::move(on_value)](Value& value) mutable -> decltype(auto) {
-        return _invoke(fn, value);
-      };
-      return _finish<typename Output::Value, Output::ASYNC>(
-          Terminal{.on_value = std::move(call_on_value),
-                   .on_failure = OnFailure{std::move(arms)...}});
+          decltype(_match_return<Value, std::decay_t<OnValue>, OnFailure>(
+              Failures{}));
+      return _finish<typename Output::Value, Output::ASYNC>(Terminal{
+          .on_value = [fn = std::forward<OnValue>(on_value)](Value& value) mutable
+              -> decltype(auto) { return _invoke(fn, value); },
+          .on_failure = OnFailure{std::forward<Arms>(arms)...}});
     }
   }
 
@@ -148,9 +191,7 @@ private:
       }
     };
 
-    auto on_failure = []<class Fault>(Fault& failure) -> Outcome {
-      return Outcome(std::unexpect, std::move(failure));
-    };
+    OutcomeFailure<Outcome> on_failure;
     return _finish<Outcome>(
         Terminal{.on_value = on_value, .on_failure = on_failure});
   }
@@ -158,19 +199,15 @@ private:
   template <class Operation, class Fn> auto _append(Fn&& fn)
   {
     using Next = Stage<Tail, Operation>;
-    return Chain<Next, Frames>(
-        Next{.previous = std::move(_tail), .operation = {std::forward<Fn>(fn)}},
-        std::move(_frames));
+    return Chain<Next, Frames>::build(std::move(_tail), std::forward<Fn>(fn),
+                                      std::move(_frames));
   }
 
   template <class R, bool AsyncArms = false, class OnValue, class OnFailure>
   auto _finish(Terminal<OnValue, OnFailure> terminal)
   {
     if constexpr (ASYNC || AsyncArms) {
-      using Indices = std::make_index_sequence<
-          ChainFrame<Tail, OnFailure, RootContext>::COUNT>;
-      return AsyncExecutor<Indices>::template run<R>(std::move(*this),
-                                                     std::move(terminal));
+      return AsyncExecutor::run<R>(std::move(*this), std::move(terminal));
     }
     else {
       return SyncExecutor::run<R>(*this,
