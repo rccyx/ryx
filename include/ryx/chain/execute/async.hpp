@@ -4,8 +4,10 @@
 #include "ryx/chain/callback.hpp"
 #include "ryx/chain/context.hpp"
 #include "ryx/chain/execute/frames.hpp"
+#include "ryx/chain/execute/route.hpp"
+#include "ryx/chain/execute/sync.hpp"
 #include "ryx/chain/match.hpp"
-#include "ryx/held.hpp"
+#include "ryx/chain/stage.hpp"
 #include "ryx/task.hpp"
 #include "ryx/task_output.hpp"
 
@@ -17,72 +19,19 @@
 
 namespace ryx::detail {
 
-template <class R, class ValueFn, class FailureFn>
-struct AsyncTerminal : OutputLink<R>
-{
-  using Output = R;
-  using OnFailure = FailureFn;
-
-  [[no_unique_address]] ValueFn on_value;
-  [[no_unique_address]] FailureFn on_failure;
-
-  explicit AsyncTerminal(Terminal<ValueFn, FailureFn>&& terminal)
-      : on_value(std::move(terminal.on_value))
-      , on_failure(std::move(terminal.on_failure))
-  {
-  }
-
-  template <class Fn, class Value> auto complete(Fn& fn, Value& value)
-  {
-    if constexpr (std::is_void_v<R>) {
-      return fn(value);
-    }
-    else {
-      return this->output->store([&]() -> decltype(auto) { return fn(value); });
-    }
-  }
-};
-
-template <class Terminal, bool AwaitsFailure> struct AsyncFailure
-{
-  using R = typename Terminal::Output;
-  using OnFailure = typename Terminal::OnFailure;
-
-  using Awaiter = decltype(std::declval<task<R>>().operator co_await());
-
-  Terminal& terminal;
-  [[no_unique_address]] std::conditional_t<AwaitsFailure, Awaiter, Empty> pending;
-
-  template <class Value> void complete_value(Value& value)
-  {
-    terminal.complete(terminal.on_value, value);
-  }
-
-  template <class Fault> void capture(Fault& failure)
-  {
-    if constexpr (CompletionOf<std::invoke_result_t<OnFailure&, Fault&>>::ASYNC) {
-      pending = terminal.on_failure(failure).operator co_await();
-    }
-    else {
-      terminal.complete(terminal.on_failure, failure);
-    }
-  }
-};
-
-template <class Tail, class Terminal, class ContextRef> struct AsyncRun
+template <class Tail, class Terminal, class ContextRef, class Faults,
+          bool InlineSuccess>
+struct AsyncRun
 {
   using Output = typename Terminal::Output;
-  using Value = typename Tail::Value;
-  using Success = std::invoke_result_t<decltype(Terminal::on_value)&, Value&>;
-  static constexpr bool INLINE_SUCCESS = !CompletionOf<Success>::ASYNC;
   using Stages =
-      ChainFrame<Tail, typename Terminal::OnFailure, ContextRef, INLINE_SUCCESS>;
+      ChainFrame<Tail, typename Terminal::OnFailure, ContextRef, InlineSuccess>;
   static constexpr bool AWAITS_FAILURE = Stages::AWAITS_FAILURE;
 
   Tail& tail;
   [[no_unique_address]] ContextRef context;
   [[no_unique_address]] Stages stages;
-  AsyncFailure<Terminal, AWAITS_FAILURE> failure;
+  AsyncFailure<Terminal, Faults> failure;
 
   template <std::size_t I> auto locate()
   {
@@ -133,8 +82,10 @@ template <class Run, std::size_t Begin, std::size_t End> struct StageAwaiter
 
   bool await_resume()
   {
-    if (!awaited) {
-      return false;
+    if constexpr (Begin != End) {
+      if (!awaited) {
+        return false;
+      }
     }
     auto stage = run.template locate<End>();
     const FaultRoute route{.context = stage.call.context, .failure = run.failure};
@@ -151,26 +102,71 @@ template <class Run, std::size_t Begin, std::size_t End> struct StageAwaiter
   }
 };
 
-template <class Indices> struct AsyncExecutor;
+// stop at the last root operation that can suspend. Nested async chains
+// remain the same, since later stages may borrow their state.
+template <class Tail> struct NoSuffix
+{
+  using Prefix = Tail;
+  static constexpr std::size_t BYTES = 0;
+};
 
-template <std::size_t... I> struct AsyncExecutor<std::index_sequence<I...>>
+template <class Tail, class OnFailure, class ContextRef>
+struct SyncSuffix : NoSuffix<Tail>
+{
+};
+
+template <class Previous, class Operation, class OnFailure, class ContextRef>
+  requires(!Operation::ASYNC)
+struct SyncSuffix<Stage<Previous, Operation>, OnFailure, ContextRef>
+{
+  using Earlier = SyncSuffix<Previous, OnFailure, ContextRef>;
+  using Prefix = typename Earlier::Prefix;
+  static constexpr std::size_t BYTES =
+      Earlier::BYTES + sizeof(StageFrame<Operation, OnFailure, ContextRef>);
+};
+
+template <class Prefix, class Tail> Prefix& _prefix(Tail& tail)
+{
+  if constexpr (std::is_same_v<Prefix, Tail>) {
+    return tail;
+  }
+  else {
+    return _prefix<Prefix>(tail.previous);
+  }
+}
+
+struct AsyncExecutor
 {
   template <class R, class Chain, class OnValue, class OnFailure>
   static task<R> run(Chain&& chain, Terminal<OnValue, OnFailure>&& terminal)
   {
     using Binding = AsyncTerminal<R, OnValue, OnFailure>;
-    using Run =
-        AsyncRun<typename Chain::LastStage, Binding, typename Chain::RootContext>;
-    constexpr auto BOUNDARIES = _boundaries<Run>();
+    using Faults = typename AsyncFaults<OnFailure, typename Chain::Failures>::Type;
+    using Tail = typename Chain::LastStage;
+    using Context = typename Chain::RootContext;
+    using Success = std::invoke_result_t<OnValue&, typename Tail::Value&>;
+    constexpr bool INLINE_SUCCESS = !CompletionOf<Success>::ASYNC;
+    using Suffix =
+        std::conditional_t<INLINE_SUCCESS && Tail::ASYNC &&
+                               std::is_same_v<Faults, NoFaults>,
+                           SyncSuffix<Tail, OnFailure, Context>, NoSuffix<Tail>>;
+    // budget retained payload bytes, rather than each slot alone.
+    constexpr bool LOCAL_SUFFIX = Suffix::BYTES != 0 && Suffix::BYTES <= 4096;
+    using Prefix = std::conditional_t<LOCAL_SUFFIX, typename Suffix::Prefix, Tail>;
+    using Run = AsyncRun<Prefix, Binding, Context, Faults,
+                         INLINE_SUCCESS && !LOCAL_SUFFIX>;
+    constexpr auto BOUNDARIES =
+        _boundaries<Run>(std::make_index_sequence<Run::Stages::COUNT>{});
     return [&]<std::size_t... B>(
                [[maybe_unused]] std::index_sequence<B...> boundaries) {
-      return _execute<Run, BOUNDARIES, B...>(std::forward<Chain>(chain),
-                                             Binding(std::move(terminal)));
+      return _execute<Run, Prefix, INLINE_SUCCESS, BOUNDARIES, B...>(
+          std::forward<Chain>(chain), Binding(std::move(terminal)));
     }(std::make_index_sequence<BOUNDARIES.size()>{});
   }
 
 private:
-  template <class Run> static consteval auto _boundaries()
+  template <class Run, std::size_t... I>
+  static consteval auto _boundaries(std::index_sequence<I...>)
   {
     constexpr std::size_t COUNT =
         (std::size_t{0} + ... + static_cast<std::size_t>(FrameAt<Run, I>::ASYNC));
@@ -196,27 +192,38 @@ private:
     }
   }
 
-  template <class Run, auto Boundaries, std::size_t... B, class Chain,
-            class Binding>
+  template <class Run, class Prefix, bool InlineSuccess, auto Boundaries,
+            std::size_t... B, class Chain, class Binding>
   static task<typename Run::Output> _execute(Chain chain, Binding terminal)
   {
     using R = typename Run::Output;
     Run run{
-        .tail = chain._tail,
+        .tail = _prefix<Prefix>(chain._tail),
         .context = _root_context(chain),
         .stages = {},
-        .failure = {.terminal = terminal, .pending = {}}
+        .failure = {.terminal = terminal, .faults = {}, .pending = {}}
     };
 
-    // gcc 14 miscompiles an await fold combined with the suffix condition.
-    // finish the fold before executing the synchronous suffix.
+    // GCC 14 miscompiles an await fold combined with the suffix condition /
+    // finish the fold before executing the synchronous suffix
     const bool completed =
         (co_await StageAwaiter<Run, _begin<Boundaries, B>(), Boundaries[B]>{run} &&
          ...);
     if (completed &&
-        _sync_range<Run, _begin<Boundaries, sizeof...(B)>(), sizeof...(I)>(run))
+        _sync_range<Run, _begin<Boundaries, sizeof...(B)>(), Run::Stages::COUNT>(
+            run))
     {
-      if constexpr (!Run::INLINE_SUCCESS) {
+      if constexpr (!std::is_same_v<Prefix, typename Chain::LastStage>) {
+        terminal.complete([&]() -> R {
+          return SyncExecutor::resume<R, Prefix::COUNT>(
+              chain._tail,
+              SyncRoute{.on_value = terminal.on_value,
+                        .on_failure = terminal.on_failure,
+                        .context = run.context},
+              run.stages.value());
+        });
+      }
+      else if constexpr (!InlineSuccess) {
         co_return co_await terminal.on_value(run.stages.value());
       }
     }

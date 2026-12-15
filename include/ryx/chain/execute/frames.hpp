@@ -60,9 +60,9 @@ struct StageFrame<Tagged<Tag, Fn, Input, Message>, OnFailure, ContextRef, Termin
   static constexpr bool AWAITS_FAILURE =
       CompletionOf<std::invoke_result_t<OnFailure&, Fault&>>::ASYNC;
 
-  // synchronous terminal consumption can use a small local result. retain
-  // larger results in the coroutine frame to bound additional stack usage.
-  static constexpr std::size_t INLINE_RESULT_LIMIT = 256;
+  // synchronous terminal consumption can use a small local result
+  // retain larger results in the coroutine frame to bound additional stack usage
+  static constexpr std::size_t INLINE_RESULT_LIMIT = 2048;
   static constexpr bool RETAIN =
       (!std::is_void_v<typename Operation::Payload> &&
        (!Terminal || sizeof(Returned) > INLINE_RESULT_LIMIT)) ||
@@ -72,14 +72,8 @@ struct StageFrame<Tagged<Tag, Fn, Input, Message>, OnFailure, ContextRef, Termin
   {
   };
 
-  struct NoFault
-  {
-  };
-
   [[no_unique_address]] std::conditional_t<RETAIN, Held<Returned>, NoValue>
       returned;
-  [[no_unique_address]] std::conditional_t<AWAITS_FAILURE, Held<Fault>, NoFault>
-      fault;
 
   typename Operation::Value& value()
   {
@@ -109,12 +103,12 @@ struct StageFrame<Tagged<Tag, Fn, Input, Message>, OnFailure, ContextRef, Termin
       return true;
     }
     if constexpr (AWAITS_FAILURE) {
-      fault.construct([&] { return Operation::failure(outcome, route.context); });
-      route.failure.capture(fault.get());
+      route.failure.retain(
+          FaultValue<Operation, Returned, ContextRef>{.returned = outcome,
+                                                      .context = route.context});
     }
     else {
-      auto tagged = Operation::failure(outcome, route.context);
-      route.failure.capture(tagged);
+      route.failure.template complete_failure<Operation>(outcome, route.context);
     }
     return false;
   }
@@ -147,7 +141,7 @@ struct StageFrame<Nested<Fn, Input>, OnFailure, ContextRef, Terminal>
   static constexpr bool AWAITS_FAILURE = Stages::AWAITS_FAILURE;
 
   Held<Child> child;
-  // later stages can borrow from both the child chain and its context.
+  // later stages can borrow from both the child chain and its context
   [[no_unique_address]] Stages stages;
 
   typename Child::Value& value()

@@ -66,6 +66,19 @@ struct Tagged
   }
 };
 
+template <class Operation, class Returned, class Scope> struct FaultValue
+{
+  using Fault = typename Operation::template ScopedFault<Scope>;
+
+  Returned& returned;
+  [[no_unique_address]] Scope context;
+
+  operator Fault() &&
+  {
+    return Operation::failure(returned, context);
+  }
+};
+
 template <class Fn, class Input> struct Nested
 {
   using Child = decltype(_invoke(std::declval<Fn&>(), std::declval<Input&>()));

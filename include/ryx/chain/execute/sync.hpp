@@ -35,6 +35,12 @@ struct SyncExecutor
     }
   }
 
+  template <class R, std::size_t I, class Tail, class Route, class Input>
+  static R resume(Tail& tail, Route route, Input& input)
+  {
+    return _walk<R, I>(Cursor{.tail = tail, .route = route}, input);
+  }
+
 private:
   template <class Tail, class Route> struct Cursor
   {
@@ -84,8 +90,18 @@ private:
     }
     else {
       if (!returned) {
-        auto failure = Operation::failure(returned, cursor.route.context);
-        return cursor.route.on_failure(failure);
+        if constexpr (requires {
+                        cursor.route.on_failure.template from<Operation>(
+                            returned, cursor.route.context);
+                      })
+        {
+          return cursor.route.on_failure.template from<Operation>(
+              returned, cursor.route.context);
+        }
+        else {
+          auto failure = Operation::failure(returned, cursor.route.context);
+          return cursor.route.on_failure(failure);
+        }
       }
       return _walk<R, I + 1>(cursor,
                              _payload<typename Operation::Payload>(returned));
