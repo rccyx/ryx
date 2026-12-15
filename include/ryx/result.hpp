@@ -1,6 +1,8 @@
 #ifndef RYX_RESULT_HPP
 #define RYX_RESULT_HPP
 
+#include "ryx/result/value.hpp"
+
 #include <concepts>
 #include <expected>
 #include <functional>
@@ -9,58 +11,6 @@
 #include <utility>
 
 namespace ryx {
-
-template <class T, class E> class Result;
-
-namespace detail {
-
-struct FromInvoke
-{
-};
-
-template <class T> inline constexpr bool IS_RESULT = false;
-template <class T, class E>
-inline constexpr bool IS_RESULT<std::expected<T, E>> = true;
-template <class T, class E> inline constexpr bool IS_RESULT<Result<T, E>> = true;
-
-template <class T> struct OkValue
-{
-  T payload;
-
-  template <class U>
-  constexpr OkValue([[maybe_unused]] std::in_place_t place, U&& input)
-      : payload(std::forward<U>(input))
-  {
-  }
-
-  template <class Fn, class... Args>
-  constexpr OkValue([[maybe_unused]] FromInvoke place, Fn&& fn, Args&&... args)
-      : payload(std::invoke(std::forward<Fn>(fn), std::forward<Args>(args)...))
-  {
-  }
-};
-
-template <> struct OkValue<void>
-{
-};
-
-} // namespace detail
-
-template <class T>
-[[nodiscard]] constexpr auto ok(T&& value) -> detail::OkValue<std::decay_t<T>>
-{
-  return {std::in_place, std::forward<T>(value)};
-}
-
-[[nodiscard]] constexpr auto ok() -> detail::OkValue<void>
-{
-  return {};
-}
-
-template <class E> [[nodiscard]] constexpr auto err(E&& cause)
-{
-  return std::unexpected<std::decay_t<E>>(std::forward<E>(cause));
-}
 
 template <class T, class E> class [[nodiscard]] Result
 {
@@ -90,10 +40,10 @@ public:
   using value_type = T;
   using error_type = E;
 
-  template <class U>
-    requires std::constructible_from<T, U&&>
-  constexpr explicit Result([[maybe_unused]] std::in_place_t place, U&& value)
-      : _expected(std::in_place, std::in_place, std::forward<U>(value))
+  template <class... Args>
+    requires std::constructible_from<T, Args&&...>
+  constexpr explicit Result([[maybe_unused]] std::in_place_t place, Args&&... args)
+      : _expected(std::in_place, std::in_place, std::forward<Args>(args)...)
   {
   }
 
@@ -103,17 +53,25 @@ public:
   {
   }
 
-  template <class G>
-    requires std::constructible_from<E, G&&>
-  constexpr explicit Result([[maybe_unused]] std::unexpect_t failure, G&& cause)
-      : _expected(std::unexpect, std::forward<G>(cause))
+  template <class... Args>
+    requires std::constructible_from<E, Args&&...>
+  constexpr explicit Result([[maybe_unused]] std::unexpect_t failure,
+                            Args&&... args)
+      : _expected(std::unexpect, std::forward<Args>(args)...)
   {
   }
 
   template <class U>
     requires std::constructible_from<T, U&&>
-  constexpr Result(detail::OkValue<U> wrapped)
+  constexpr Result(detail::OkValue<U>&& wrapped)
       : Result(std::in_place, std::move(wrapped.payload))
+  {
+  }
+
+  template <class U>
+    requires std::is_copy_constructible_v<U> && std::constructible_from<T, U&&>
+  constexpr Result(const detail::OkValue<U>& wrapped)
+      : Result(std::in_place, detail::_copy_input<T>(wrapped.payload))
   {
   }
 
@@ -125,8 +83,15 @@ public:
 
   template <class G>
     requires std::constructible_from<E, G&&>
-  constexpr Result(std::unexpected<G> failure)
+  constexpr Result(std::unexpected<G>&& failure)
       : Result(std::unexpect, std::move(failure).error())
+  {
+  }
+
+  template <class G>
+    requires std::is_copy_constructible_v<G> && std::constructible_from<E, G&&>
+  constexpr Result(const std::unexpected<G>& failure)
+      : Result(std::unexpect, detail::_copy_input<E>(failure.error()))
   {
   }
 
