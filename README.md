@@ -504,6 +504,15 @@ auto plan = ryx::run<"ReadFailed">([path] {
 
 The first stage takes no argument, so I capture any inputs required to call the function. After the first stage, the previous result's value becomes the input.
 
+When the function is known at compile time, I can bind it as a template argument:
+
+```cpp
+auto plan = ryx::run<"ReadFailed", read_settings>()
+    .next<"ParseFailed", parse_port>();
+```
+
+The callable stores no function pointer. Both forms retain the same tags, payload types and execution semantics.
+
 If my operation needs two inputs, I capture the additional one:
 
 ```cpp
@@ -2095,7 +2104,9 @@ The public entry point is `<ryx/ryx.hpp>`. These tables collect the operations a
 | Expression | Input | Output |
 |---|---|---|
 | `ryx::run<"Tag">(fn)` | Nullary fallible callable | Lazy chain |
+| `ryx::run<"Tag", fn>()` | Compile-time nullary callable | Lazy chain |
 | `std::move(plan).next<"Tag">(fn)` | Callable accepting prior `T&`, or nullary after void | Extended chain |
+| `std::move(plan).next<"Tag", fn>()` | Compile-time callable | Extended chain |
 | `std::move(plan).next(fn)` | Callable producing a child chain | Extended chain with merged tags |
 | `std::move(plan).msg<"Text">()` | Latest stage must be tagged; non-empty message | Chain with changed failure type |
 | `std::move(plan).ctx(value)` | Storable typed value | Chain with extended context |
@@ -2123,9 +2134,9 @@ static_assert(!Plan::ASYNC);
 | `ryx::ok(value)` | Creates a success marker for constructing a result. |
 | `ryx::ok()` | Creates a void success marker. |
 | `ryx::err(error)` | Creates `std::unexpected` of the decayed cause type. |
-| `Result<T, E>(std::in_place, value)` | Constructs a non-void success. |
+| `Result<T, E>(std::in_place, args...)` | Constructs a non-void success directly from its constructor arguments. |
 | `Result<void, E>(std::in_place)` | Constructs a void success. |
-| `Result<T, E>(std::unexpect, cause)` | Constructs a typed error. |
+| `Result<T, E>(std::unexpect, args...)` | Constructs a typed error directly from its constructor arguments. |
 | `has_value()` / `operator bool()` | Tests the active branch. |
 | `value()` | Checked success access; underlying native expected semantics. |
 | `operator*()` / `operator->()` | Unchecked non-void success access. |
