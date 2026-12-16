@@ -49,7 +49,7 @@ public:
 
 private:
   friend struct AsyncExecutor;
-  template <class, class, class, bool> friend struct StageFrame;
+  template <class, class, class, bool, bool> friend struct StageFrame;
   friend struct SyncExecutor;
   using LastStage = Tail;
   static constexpr bool HAS_CONTEXT = std::tuple_size_v<Frames> != 0;
@@ -144,6 +144,11 @@ public:
         std::move(_frames));
   }
 
+  template <FixedString Text> [[nodiscard]] auto ctx() &&
+  {
+    return std::move(*this).ctx(StaticText<Text>{});
+  }
+
   [[nodiscard]] operator Outcome() &&
     requires(!ASYNC)
   {
@@ -173,8 +178,8 @@ public:
           decltype(_match_return<Value, std::decay_t<OnValue>, OnFailure>(
               Failures{}));
       return _finish<typename Output::Value, Output::ASYNC>(Terminal{
-          .on_value = [fn = std::forward<OnValue>(on_value)](Value& value) mutable
-              -> decltype(auto) { return _invoke(fn, value); },
+          .on_value = ValueArm<std::decay_t<OnValue>, Value>{std::forward<OnValue>(
+              on_value)},
           .on_failure = OnFailure{std::forward<Arms>(arms)...}});
     }
   }

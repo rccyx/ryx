@@ -3,6 +3,7 @@
 
 #include "ryx/chain/callback.hpp"
 #include "ryx/chain/context.hpp"
+#include "ryx/chain/execute/sync.hpp"
 #include "ryx/chain/stage.hpp"
 #include "ryx/held.hpp"
 
@@ -41,15 +42,35 @@ template <class Failure, class ContextRef> struct FaultRoute
   Failure& failure;
 };
 
-template <class Tail, class OnFailure, class ContextRef, bool Terminal = false>
+template <class Tail, class OnFailure, class ContextRef, bool Terminal = false,
+          bool LocalSuffix = false>
 struct ChainFrame;
 template <class Operation, class OnFailure, class ContextRef,
-          bool Terminal = false>
+          bool Terminal = false, bool LocalSuffix = false>
 struct StageFrame;
 
+template <class Tail> struct NoSuffix
+{
+  using Prefix = Tail;
+  static constexpr std::size_t BYTES = 0;
+};
+
+template <class Tail, class OnFailure, class ContextRef> struct SyncSuffix;
+
+template <class Prefix, class Tail> Prefix& _prefix(Tail& tail)
+{
+  if constexpr (std::is_same_v<Prefix, Tail>) {
+    return tail;
+  }
+  else {
+    return _prefix<Prefix>(tail.previous);
+  }
+}
+
 template <auto Tag, class Fn, class Input, auto Message, class OnFailure,
-          class ContextRef, bool Terminal>
-struct StageFrame<Tagged<Tag, Fn, Input, Message>, OnFailure, ContextRef, Terminal>
+          class ContextRef, bool Terminal, bool LocalSuffix>
+struct StageFrame<Tagged<Tag, Fn, Input, Message>, OnFailure, ContextRef, Terminal,
+                  LocalSuffix>
 {
   using Operation = Tagged<Tag, Fn, Input, Message>;
   using Return = typename Operation::Return;
@@ -128,14 +149,20 @@ struct StageFrame<Tagged<Tag, Fn, Input, Message>, OnFailure, ContextRef, Termin
   }
 };
 
-template <class Fn, class Input, class OnFailure, class ContextRef, bool Terminal>
-struct StageFrame<Nested<Fn, Input>, OnFailure, ContextRef, Terminal>
+template <class Fn, class Input, class OnFailure, class ContextRef, bool Terminal,
+          bool LocalSuffix>
+struct StageFrame<Nested<Fn, Input>, OnFailure, ContextRef, Terminal, LocalSuffix>
 {
   using Operation = Nested<Fn, Input>;
   using Child = typename Operation::Child;
   using Tail = typename Child::LastStage;
   using ChildContext = ContextScope<typename Child::ContextType, ContextRef>;
-  using Stages = ChainFrame<Tail, OnFailure, ChildContext, Terminal>;
+  using Suffix =
+      std::conditional_t<LocalSuffix, SyncSuffix<Tail, OnFailure, ChildContext>,
+                         NoSuffix<Tail>>;
+  using Prefix = typename Suffix::Prefix;
+  using Stages =
+      ChainFrame<Prefix, OnFailure, ChildContext, Terminal, LocalSuffix>;
   static constexpr std::size_t COUNT = 1 + Stages::COUNT;
   static constexpr bool ASYNC = false;
   static constexpr bool AWAITS_FAILURE = Stages::AWAITS_FAILURE;
@@ -157,9 +184,29 @@ struct StageFrame<Nested<Fn, Input>, OnFailure, ContextRef, Terminal>
     }
     else {
       return stages.template locate<I - 1>(ChainScope{
-          .tail = child.get()._tail,
+          .tail = _prefix<Prefix>(child.get()._tail),
           .context = _extend_context(child.get()._frames, call.context)});
     }
+  }
+
+  template <class R, class Route>
+  R resume_suffix(Route route)
+    requires LocalSuffix
+  {
+    auto& chain = child.get();
+    auto context = _extend_context(chain._frames, route.context);
+    auto next = [&](auto& value) -> R {
+      return SyncExecutor::resume<R, Prefix::COUNT>(
+          chain._tail,
+          SyncRoute{.on_value = route.on_value,
+                    .on_failure = route.on_failure,
+                    .context = context},
+          value);
+    };
+    return stages.template resume_suffix<R>(
+        SyncRoute{.on_value = next,
+                  .on_failure = route.on_failure,
+                  .context = context});
   }
 
   template <class Failure>
@@ -171,8 +218,8 @@ struct StageFrame<Nested<Fn, Input>, OnFailure, ContextRef, Terminal>
   }
 };
 
-template <class OnFailure, class ContextRef, bool Terminal>
-struct ChainFrame<Start, OnFailure, ContextRef, Terminal>
+template <class OnFailure, class ContextRef, bool Terminal, bool LocalSuffix>
+struct ChainFrame<Start, OnFailure, ContextRef, Terminal, LocalSuffix>
 {
   static constexpr std::size_t COUNT = 0;
   static constexpr bool AWAITS_FAILURE = false;
@@ -184,11 +231,13 @@ struct ChainFrame<Start, OnFailure, ContextRef, Terminal>
 };
 
 template <class Previous, class Operation, class OnFailure, class ContextRef,
-          bool Terminal>
-struct ChainFrame<Stage<Previous, Operation>, OnFailure, ContextRef, Terminal>
+          bool Terminal, bool LocalSuffix>
+struct ChainFrame<Stage<Previous, Operation>, OnFailure, ContextRef, Terminal,
+                  LocalSuffix>
 {
   using Earlier = ChainFrame<Previous, OnFailure, ContextRef>;
-  using Current = StageFrame<Operation, OnFailure, ContextRef, Terminal>;
+  using Current =
+      StageFrame<Operation, OnFailure, ContextRef, Terminal, LocalSuffix>;
   static constexpr std::size_t COUNT = Earlier::COUNT + Current::COUNT;
 
   [[no_unique_address]] Earlier previous;
@@ -200,6 +249,18 @@ struct ChainFrame<Stage<Previous, Operation>, OnFailure, ContextRef, Terminal>
   typename Operation::Value& value()
   {
     return current.value();
+  }
+
+  template <class R, class Route>
+  R resume_suffix(Route route)
+    requires LocalSuffix
+  {
+    if constexpr (requires { typename Operation::Child; }) {
+      return current.template resume_suffix<R>(route);
+    }
+    else {
+      return route.on_value(value());
+    }
   }
 
   template <std::size_t I>
@@ -216,6 +277,33 @@ struct ChainFrame<Stage<Previous, Operation>, OnFailure, ContextRef, Terminal>
                     .context = scope.context});
     }
   }
+};
+
+// Synchronous stages after the final suspension can use local storage.
+template <class Tail, class OnFailure, class ContextRef>
+struct SyncSuffix : NoSuffix<Tail>
+{
+};
+
+template <class Previous, class Operation, class OnFailure, class ContextRef>
+  requires(!Operation::ASYNC)
+struct SyncSuffix<Stage<Previous, Operation>, OnFailure, ContextRef>
+{
+  using Earlier = SyncSuffix<Previous, OnFailure, ContextRef>;
+  using Prefix = typename Earlier::Prefix;
+  static constexpr std::size_t BYTES =
+      Earlier::BYTES + sizeof(StageFrame<Operation, OnFailure, ContextRef>);
+};
+
+template <class Previous, class Fn, class Input, class OnFailure, class ContextRef>
+  requires Nested<Fn, Input>::ASYNC
+struct SyncSuffix<Stage<Previous, Nested<Fn, Input>>, OnFailure, ContextRef>
+{
+  using Prefix = Stage<Previous, Nested<Fn, Input>>;
+  using Frame = StageFrame<Nested<Fn, Input>, OnFailure, ContextRef>;
+  using Child =
+      SyncSuffix<typename Frame::Tail, OnFailure, typename Frame::ChildContext>;
+  static constexpr std::size_t BYTES = Child::BYTES;
 };
 
 } // namespace ryx::detail

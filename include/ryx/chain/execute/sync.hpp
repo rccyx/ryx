@@ -90,21 +90,26 @@ private:
     }
     else {
       if (!returned) {
-        if constexpr (requires {
-                        cursor.route.on_failure.template from<Operation>(
-                            returned, cursor.route.context);
-                      })
-        {
-          return cursor.route.on_failure.template from<Operation>(
-              returned, cursor.route.context);
-        }
-        else {
-          auto failure = Operation::failure(returned, cursor.route.context);
-          return cursor.route.on_failure(failure);
-        }
+        return _fail<R, Operation>(cursor.route, returned);
       }
       return _walk<R, I + 1>(cursor,
                              _payload<typename Operation::Payload>(returned));
+    }
+  }
+
+  template <class R, class Operation, class Route, class Returned>
+  static R _fail(Route& route, Returned& returned)
+  {
+    if constexpr (requires {
+                    route.on_failure.template from<Operation>(returned,
+                                                              route.context);
+                  })
+    {
+      return route.on_failure.template from<Operation>(returned, route.context);
+    }
+    else {
+      auto failure = Operation::failure(returned, route.context);
+      return route.on_failure(failure);
     }
   }
 };

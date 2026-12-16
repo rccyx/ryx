@@ -20,13 +20,14 @@
 namespace ryx::detail {
 
 template <class Tail, class Terminal, class ContextRef, class Faults,
-          bool InlineSuccess>
+          bool InlineSuccess, bool LocalSuffix>
 struct AsyncRun
 {
   using Output = typename Terminal::Output;
-  using Stages =
-      ChainFrame<Tail, typename Terminal::OnFailure, ContextRef, InlineSuccess>;
+  using Stages = ChainFrame<Tail, typename Terminal::OnFailure, ContextRef,
+                            InlineSuccess, LocalSuffix>;
   static constexpr bool AWAITS_FAILURE = Stages::AWAITS_FAILURE;
+  static constexpr bool LOCAL_SUFFIX = LocalSuffix;
 
   Tail& tail;
   [[no_unique_address]] ContextRef context;
@@ -102,39 +103,6 @@ template <class Run, std::size_t Begin, std::size_t End> struct StageAwaiter
   }
 };
 
-// stop at the last root operation that can suspend. Nested async chains
-// remain the same, since later stages may borrow their state.
-template <class Tail> struct NoSuffix
-{
-  using Prefix = Tail;
-  static constexpr std::size_t BYTES = 0;
-};
-
-template <class Tail, class OnFailure, class ContextRef>
-struct SyncSuffix : NoSuffix<Tail>
-{
-};
-
-template <class Previous, class Operation, class OnFailure, class ContextRef>
-  requires(!Operation::ASYNC)
-struct SyncSuffix<Stage<Previous, Operation>, OnFailure, ContextRef>
-{
-  using Earlier = SyncSuffix<Previous, OnFailure, ContextRef>;
-  using Prefix = typename Earlier::Prefix;
-  static constexpr std::size_t BYTES =
-      Earlier::BYTES + sizeof(StageFrame<Operation, OnFailure, ContextRef>);
-};
-
-template <class Prefix, class Tail> Prefix& _prefix(Tail& tail)
-{
-  if constexpr (std::is_same_v<Prefix, Tail>) {
-    return tail;
-  }
-  else {
-    return _prefix<Prefix>(tail.previous);
-  }
-}
-
 struct AsyncExecutor
 {
   template <class R, class Chain, class OnValue, class OnFailure>
@@ -154,7 +122,7 @@ struct AsyncExecutor
     constexpr bool LOCAL_SUFFIX = Suffix::BYTES != 0 && Suffix::BYTES <= 4096;
     using Prefix = std::conditional_t<LOCAL_SUFFIX, typename Suffix::Prefix, Tail>;
     using Run = AsyncRun<Prefix, Binding, Context, Faults,
-                         INLINE_SUCCESS && !LOCAL_SUFFIX>;
+                         INLINE_SUCCESS && !LOCAL_SUFFIX, LOCAL_SUFFIX>;
     constexpr auto BOUNDARIES =
         _boundaries<Run>(std::make_index_sequence<Run::Stages::COUNT>{});
     return [&]<std::size_t... B>(
@@ -213,15 +181,8 @@ private:
         _sync_range<Run, _begin<Boundaries, sizeof...(B)>(), Run::Stages::COUNT>(
             run))
     {
-      if constexpr (!std::is_same_v<Prefix, typename Chain::LastStage>) {
-        terminal.complete([&]() -> R {
-          return SyncExecutor::resume<R, Prefix::COUNT>(
-              chain._tail,
-              SyncRoute{.on_value = terminal.on_value,
-                        .on_failure = terminal.on_failure,
-                        .context = run.context},
-              run.stages.value());
-        });
+      if constexpr (Run::LOCAL_SUFFIX) {
+        _complete_suffix<Prefix>(chain, run, terminal);
       }
       else if constexpr (!InlineSuccess) {
         co_return co_await terminal.on_value(run.stages.value());
@@ -238,6 +199,26 @@ private:
     else {
       co_return typename TaskOutput<R>::Stored{};
     }
+  }
+
+  template <class Prefix, class Chain, class Run, class Binding>
+  static void _complete_suffix(Chain& chain, Run& run, Binding& terminal)
+  {
+    using R = typename Run::Output;
+    auto next = [&](auto& value) -> R {
+      return SyncExecutor::resume<R, Prefix::COUNT>(
+          chain._tail,
+          SyncRoute{.on_value = terminal.on_value,
+                    .on_failure = terminal.on_failure,
+                    .context = run.context},
+          value);
+    };
+    terminal.complete([&]() -> R {
+      return run.stages.template resume_suffix<R>(
+          SyncRoute{.on_value = next,
+                    .on_failure = terminal.on_failure,
+                    .context = run.context});
+    });
   }
 
   template <class Chain> static auto _root_context(Chain& chain)
