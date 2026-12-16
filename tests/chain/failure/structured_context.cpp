@@ -87,6 +87,54 @@ void preserves_heterogeneous_owned_values_in_order()
   check(std::get<8>(fault.ctx).attempt == 3);
 }
 
+void static_context_preserves_order_and_ownership()
+{
+  auto plan = ryx::run<"Root">([] { return std::expected<int, int>{42}; })
+                  .next([](int value) {
+                    return ryx::run<"Child">([value] {
+                             return std::expected<int, int>(std::unexpect, value);
+                           })
+                        .ctx<"child">();
+                  })
+                  .ctx<"root">()
+                  .ctx(7)
+                  .ctx<"root">()
+                  .ctx<"">();
+  using Context =
+      std::tuple<std::string, int, std::string, std::string, std::string>;
+  using Fault = ryx::Failure<"Child", int, "", Context>;
+  const ryx::Result result = std::move(plan);
+  check(!result);
+  const auto& fault = check_alternative<Fault>(result.error());
+  check(fault.cause == 42);
+  check(fault.ctx == Context{"root", 7, "root", "", "child"});
+}
+
+void static_only_context_is_owned_after_suspension()
+{
+  ManualEvent ready;
+  auto pending = ryx::run<"Failed">([&]() -> ryx::task<std::expected<int, int>> {
+                   co_await ready;
+                   co_return std::unexpected(42);
+                 })
+                     .ctx<"outer">()
+                     .ctx<"inner">()
+                     .ctx<"a\0b">();
+  using Context = std::tuple<std::string, std::string, std::string>;
+  using Fault = ryx::Failure<"Failed", int, "", Context>;
+  using Outcome = decltype(pending)::Outcome;
+  std::optional<Outcome> observed;
+  const auto run = capture_awaited(std::move(pending), observed);
+  check(ready.has_waiter() && !observed);
+  ready.signal();
+  check(run.done() && observed.has_value());
+  const auto& outcome = *observed;
+  check(!outcome);
+  const auto& fault = check_alternative<Fault>(outcome.error());
+  check(fault.cause == 42);
+  check(fault.ctx == Context{"outer", "inner", "a"});
+}
+
 template <int N> consteval auto _tag()
 {
   auto tag = ryx::FixedString{"Level00"};
@@ -213,6 +261,8 @@ void retains_typed_context_across_suspended_failure_handler()
 int main()
 {
   preserves_heterogeneous_owned_values_in_order();
+  static_context_preserves_order_and_ownership();
+  static_only_context_is_owned_after_suspension();
   _check_deep(std::make_index_sequence<15>{});
   context_materializes_only_on_failure();
   retains_typed_context_across_suspended_failure_handler();

@@ -84,7 +84,8 @@ auto _read_query(ManualEvent& query)
 {
   return ryx::run<"ReadFailed">([] { return std::expected<void, int>{}; })
       .next([&] {
-        return ryx::run<"QueryFailed">([&] { return _query(query); }).ctx("query");
+        return ryx::run<"QueryFailed">([&] { return _query(query); })
+            .ctx<"query">();
       })
       .ctx("inner");
 }
@@ -98,7 +99,7 @@ auto _nested_query(ManualEvent& query, ManualEvent& report)
         return ryx::run<"PublishFailed">(
             [] { return std::expected<void, int>{}; });
       })
-      .ctx("outer")
+      .ctx<"outer">()
       .match([] { return 0; }, ryx::on<"OpenFailed">([](auto&) { return -1; }),
              ryx::on<"ReadFailed">([](auto&) { return -2; }),
              ryx::on<"QueryFailed">(
