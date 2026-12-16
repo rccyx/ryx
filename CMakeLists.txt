@@ -44,42 +44,14 @@ if(PROJECT_IS_TOP_LEVEL)
     set(CMAKE_CXX_EXTENSIONS OFF)
   endif()
 
-  # opt-in cache toggles controlled by CMakePresets.json.
-  option(ENABLE_CLANG_TIDY "run clang-tidy static analysis during test compilation" OFF)
-  option(ENABLE_CPPCHECK "run cppcheck static analysis during test compilation" OFF)
-  option(DISABLE_EXCEPTIONS "compile tests with -fno-exceptions -fno-rtti to verify zero-exception mode" OFF)
+  option(DISABLE_EXCEPTIONS "compile tests without exceptions and RTTI" OFF)
 
-  # attach clang-tidy to every c++ compilation unit when the lint preset is active.
-  if(ENABLE_CLANG_TIDY)
-    find_program(CLANG_TIDY_EXE NAMES clang-tidy REQUIRED)
-    set(CMAKE_CXX_CLANG_TIDY "${CLANG_TIDY_EXE}")
-  endif()
-
-  # attach cppcheck static analysis alongside clang-tidy when the lint preset is active.
-  if(ENABLE_CPPCHECK)
-    find_program(CPPCHECK_EXE NAMES cppcheck REQUIRED)
-    set(CMAKE_CXX_CPPCHECK
-      "${CPPCHECK_EXE}"
-      # clang-tidy owns style checks.
-      "--enable=warning,performance,portability"
-      # parse source files using c++23 syntax rules.
-      "--std=c++23"
-      # return exit code 1 if any issue is found so the build fails.
-      "--error-exitcode=1"
-      # allow `// cppcheck-suppress <id>` comments when needed.
-      "--inline-suppr"
-      # ignore missing system headers so cppcheck does not choke on stdlib include paths.
-      "--suppress=missingIncludeSystem"
-      # do not fail if an inline suppression is inactive in a different compiler configuration.
-      "--suppress=unmatchedSuppression"
-    )
-  endif()
-
-  # strip C++ exceptions and RTTI globally.
+  # no C++ exceptions and RTTI globally.
   if(DISABLE_EXCEPTIONS)
     if(MSVC)
       # /EHs-c-: disable synchronous and extern "C" exceptions; /GR-: disable runtime type info (dynamic_cast/typeid).
       add_compile_options(/EHs-c- /GR-)
+      add_compile_definitions(_HAS_EXCEPTIONS=0)
     else()
       # -fno-exceptions: forbid throw/try/catch. -fno-rtti: strip typeinfo tables and dynamic_cast.
       add_compile_options(-fno-exceptions -fno-rtti)

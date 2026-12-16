@@ -14,13 +14,11 @@
     },
     {
       "name": "lint",
-      "description": "clang++ build running clang-tidy and cppcheck across include/ryx and tests",
+      "description": "compilation database for just lint",
       "inherits": "test",
       "binaryDir": "${sourceDir}/build/lint",
       "cacheVariables": {
-        "CMAKE_CXX_COMPILER": "clang++",
-        "ENABLE_CLANG_TIDY": "ON",
-        "ENABLE_CPPCHECK": "ON"
+        "CMAKE_CXX_COMPILER": "clang++"
       }
     },
     {
@@ -61,7 +59,7 @@
     },
     {
       "name": "lint",
-      "description": "compiles tests through clang-tidy and cppcheck",
+      "description": "builds the lint configuration",
       "configurePreset": "lint"
     },
     {
@@ -87,6 +85,9 @@
       "configurePreset": "test",
       "output": {
         "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
       }
     },
     {
@@ -95,6 +96,9 @@
       "configurePreset": "no-exceptions",
       "output": {
         "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
       }
     },
     {
@@ -103,6 +107,9 @@
       "configurePreset": "asan",
       "output": {
         "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
       }
     },
     {
@@ -111,6 +118,9 @@
       "configurePreset": "ubsan",
       "output": {
         "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
       }
     }
   ]
