@@ -114,6 +114,63 @@ template <std::size_t N, bool Suspend>
   return _complete<Suspend>(std::move(pending), event);
 }
 
+template <std::size_t N>
+[[gnu::noinline]] std::expected<Payload<N>, Value>
+_expand(const Payload<1>& input)
+{
+  Payload<N> result;
+  result.words.fill(input.words.front());
+  return result;
+}
+
+template <std::size_t N>
+[[gnu::noinline]] std::expected<Value, Value> _reduce(const Payload<N>& payload)
+{
+  return payload.words.front() + payload.words.back();
+}
+
+template <std::size_t N>
+ryx::task<Value> _manual_nested_terminal(Value input, bool fail,
+                                         ManualEvent& event)
+{
+  const auto fetched = co_await _start_fetch<1, true>(input, fail, event);
+  if (!fetched) {
+    co_return fetched.error() * 2 + 1;
+  }
+  const auto expanded = _expand<N>(*fetched);
+  if (!expanded) {
+    co_return expanded.error() * 2 + 1;
+  }
+  const auto reduced = _reduce(*expanded);
+  co_return reduced ? *reduced : reduced.error() * 2 + 1;
+}
+
+template <std::size_t N>
+[[gnu::noinline]] Value _manual_nested(Value input, bool fail)
+{
+  ManualEvent event;
+  return _complete<true>(_manual_nested_terminal<N>(input, fail, event), event);
+}
+
+template <std::size_t N>
+[[gnu::noinline]] Value _nested(Value input, bool fail)
+{
+  ManualEvent event;
+  const auto on_failure = [](const auto& fault) { return fault.cause * 2 + 1; };
+  auto pending =
+      ryx::run<"Prepare">([=] { return std::expected<Value, Value>(input); })
+          .next([&](Value value) {
+            return ryx::run<"Fetch">([=, &event] {
+                     return _start_fetch<1, true>(value, fail, event);
+                   }).template next<"Expand", _expand<N>>()
+                       .template next<"Reduce", _reduce<N>>();
+          })
+          .match([](Value value) { return value; },
+                 ryx::on<"Prepare">(on_failure), ryx::on<"Fetch">(on_failure),
+                 ryx::on<"Expand">(on_failure), ryx::on<"Reduce">(on_failure));
+  return _complete<true>(std::move(pending), event);
+}
+
 using Operation = Value (*)(Value, bool);
 
 struct Case
@@ -130,6 +187,8 @@ constexpr std::array CASES{
     Case{sizeof(Payload<1>), "suspended", {_manual<1, true>, _run<1, true>}},
     Case{sizeof(Payload<16>), "suspended", {_manual<16, true>, _run<16, true>}},
     Case{sizeof(Payload<128>), "suspended", {_manual<128, true>, _run<128, true>}},
+    Case{sizeof(Payload<128>), "nested suffix",
+         {_manual_nested<128>, _nested<128>}},
 };
 
 constexpr std::array NAMES{"Manual", "ryx match"};
