@@ -1,6 +1,8 @@
 #ifndef RYX_CHAIN_CONTEXT_HPP
 #define RYX_CHAIN_CONTEXT_HPP
 
+#include "ryx/failure.hpp"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
@@ -74,12 +76,33 @@ using ContextStorage =
     std::conditional_t<INLINE_TEXT<T>, InlineText<std::extent_v<TextArray<T>>>,
                        ContextValue<T>>;
 
+template <FixedString Text> struct StaticText
+{
+  static constexpr std::size_t LENGTH = [] {
+    std::size_t length = 0;
+    while (length < sizeof(Text.text) - 1 && Text.text[length] != '\0') {
+      ++length;
+    }
+    return length;
+  }();
+
+  [[nodiscard]] constexpr operator std::string_view() const noexcept
+  {
+    return {Text.text, LENGTH};
+  }
+};
+
 template <class T> struct MaterializedContext
 {
   using Type = T;
 };
 
 template <std::size_t N> struct MaterializedContext<InlineText<N>>
+{
+  using Type = std::string;
+};
+
+template <FixedString Text> struct MaterializedContext<StaticText<Text>>
 {
   using Type = std::string;
 };
@@ -145,6 +168,40 @@ template <class Local, class Parent> struct Context
         references());
   }
 };
+
+template <class Local, class Parent> struct StaticContext;
+
+template <FixedString... Text, class Parent>
+struct StaticContext<std::tuple<StaticText<Text>...>, Parent>
+{
+  using Values = JoinedContext<typename Parent::Values,
+                               ContextValues<std::tuple<StaticText<Text>...>>>;
+
+  [[no_unique_address]] Parent parent;
+
+  [[nodiscard]] auto references() const
+  {
+    return std::tuple_cat(parent.references(), std::tuple{StaticText<Text>{}...});
+  }
+
+  [[nodiscard]] Values take() const
+  {
+    return std::apply(
+        [](auto&&... values) {
+          return Values(std::forward<decltype(values)>(values)...);
+        },
+        references());
+  }
+};
+
+template <FixedString... Text, class Parent>
+  requires(sizeof...(Text) != 0)
+[[nodiscard]] auto
+_extend_context([[maybe_unused]] std::tuple<StaticText<Text>...>& local,
+                Parent parent)
+{
+  return StaticContext<std::tuple<StaticText<Text>...>, Parent>{.parent = parent};
+}
 
 template <class Local, class Parent>
 [[nodiscard]] auto _extend_context(Local& local, Parent parent)
