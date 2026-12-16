@@ -1,6 +1,7 @@
 #ifndef RYX_CHAIN_STAGE_HPP
 #define RYX_CHAIN_STAGE_HPP
 
+#include "ryx/attributes.hpp"
 #include "ryx/chain/callback.hpp"
 #include "ryx/chain/context.hpp"
 #include "ryx/chain/tags.hpp"
@@ -54,7 +55,7 @@ struct Tagged
   using Failures = Tags<Fault>;
   static constexpr bool ASYNC = Traits::ASYNC;
 
-  [[no_unique_address]] Fn fn;
+  RYX_NO_UNIQUE_ADDRESS Fn fn;
 
   template <class Scope>
   using ScopedFault = typename Fault::template WithContext<typename Scope::Values>;
@@ -71,7 +72,7 @@ template <class Operation, class Returned, class Scope> struct FaultValue
   using Fault = typename Operation::template ScopedFault<Scope>;
 
   Returned& returned;
-  [[no_unique_address]] Scope context;
+  RYX_NO_UNIQUE_ADDRESS Scope context;
 
   operator Fault() &&
   {
@@ -86,7 +87,7 @@ template <class Fn, class Input> struct Nested
   using Failures = typename Child::Failures;
   static constexpr bool ASYNC = Child::ASYNC;
 
-  [[no_unique_address]] Fn fn;
+  RYX_NO_UNIQUE_ADDRESS Fn fn;
 };
 
 template <class Previous, class Operation> struct Stage
@@ -97,8 +98,8 @@ template <class Previous, class Operation> struct Stage
   static constexpr bool ASYNC = Previous::ASYNC || Operation::ASYNC;
   static constexpr std::size_t COUNT = Previous::COUNT + 1;
 
-  [[no_unique_address]] Previous previous;
-  [[no_unique_address]] Operation operation;
+  RYX_NO_UNIQUE_ADDRESS Previous previous;
+  RYX_NO_UNIQUE_ADDRESS Operation operation;
 
   template <std::size_t I> decltype(auto) operation_at()
   {

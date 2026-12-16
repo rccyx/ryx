@@ -1,6 +1,7 @@
 #ifndef RYX_CHAIN_EXECUTE_ROUTE_HPP
 #define RYX_CHAIN_EXECUTE_ROUTE_HPP
 
+#include "ryx/attributes.hpp"
 #include "ryx/chain/callback.hpp"
 #include "ryx/chain/match.hpp"
 #include "ryx/chain/tags.hpp"
@@ -63,8 +64,8 @@ struct AsyncTerminal : OutputLink<R>
   using Output = R;
   using OnFailure = FailureFn;
 
-  [[no_unique_address]] ValueFn on_value;
-  [[no_unique_address]] FailureFn on_failure;
+  RYX_NO_UNIQUE_ADDRESS ValueFn on_value;
+  RYX_NO_UNIQUE_ADDRESS FailureFn on_failure;
 
   explicit AsyncTerminal(Terminal<ValueFn, FailureFn>&& terminal)
       : on_value(std::move(terminal.on_value))
@@ -90,8 +91,8 @@ template <class Terminal, class Faults> struct AsyncFailure
 
   static constexpr bool AWAITS_FAILURE = !std::is_same_v<Faults, NoFaults>;
   Terminal& terminal;
-  [[no_unique_address]] Faults faults;
-  [[no_unique_address]] std::conditional_t<AWAITS_FAILURE, Awaiter, Empty> pending;
+  RYX_NO_UNIQUE_ADDRESS Faults faults;
+  RYX_NO_UNIQUE_ADDRESS std::conditional_t<AWAITS_FAILURE, Awaiter, Empty> pending;
 
   template <class Value> void complete_value(Value& value)
   {

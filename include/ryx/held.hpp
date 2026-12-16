@@ -1,6 +1,7 @@
 #ifndef RYX_HELD_HPP
 #define RYX_HELD_HPP
 
+#include "ryx/attributes.hpp"
 #include <cstddef>
 #include <memory>
 #include <new>
@@ -18,7 +19,7 @@ template <class T> class Held
 {
   alignas(T) std::byte _storage[sizeof(T)];
   static constexpr bool TRACK = !std::is_trivially_destructible_v<T>;
-  [[no_unique_address]] std::conditional_t<TRACK, bool, Empty> _live{};
+  RYX_NO_UNIQUE_ADDRESS std::conditional_t<TRACK, bool, Empty> _live{};
 
 public:
   Held() noexcept;

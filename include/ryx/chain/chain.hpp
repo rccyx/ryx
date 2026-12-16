@@ -1,6 +1,7 @@
 #ifndef RYX_CHAIN_CHAIN_HPP
 #define RYX_CHAIN_CHAIN_HPP
 
+#include "ryx/attributes.hpp"
 #include "ryx/chain/callback.hpp"
 #include "ryx/chain/context.hpp"
 #include "ryx/chain/execute/async.hpp"
@@ -56,8 +57,8 @@ private:
   using ContextType = Frames;
   using RootContext = ContextScope<Frames>;
 
-  [[no_unique_address]] Tail _tail;
-  [[no_unique_address]] Frames _frames;
+  RYX_NO_UNIQUE_ADDRESS Tail _tail;
+  RYX_NO_UNIQUE_ADDRESS Frames _frames;
 
 public:
   template <class Previous, class Fn>

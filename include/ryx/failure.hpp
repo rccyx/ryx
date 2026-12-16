@@ -1,6 +1,7 @@
 #ifndef RYX_FAILURE_HPP
 #define RYX_FAILURE_HPP
 
+#include "ryx/attributes.hpp"
 #include <cstddef>
 #include <string_view>
 #include <tuple>
@@ -31,7 +32,7 @@ struct Failure
   static constexpr auto TAG = Tag;
 
   E cause;
-  [[no_unique_address]] Context ctx;
+  RYX_NO_UNIQUE_ADDRESS Context ctx;
 
   using ContextType = Context;
   template <class C> using WithContext = Failure<Tag, E, Message, C>;

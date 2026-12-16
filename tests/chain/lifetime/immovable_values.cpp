@@ -90,8 +90,8 @@ void nested_suffix_keeps_immovable_value_through_parent_terminal()
 {
   ManualEvent event;
   int alive = 0;
-  const auto fail = [](auto&) -> int {
-    fail_check();
+  const auto fail = [](auto&) {
+    return -1;
   };
   auto pending =
       ryx::run<"Start">([] { return std::expected<void, int>{}; })

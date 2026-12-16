@@ -14,13 +14,13 @@ namespace {
 
 void passes_thrown_stage_exceptions_to_the_caller()
 {
-  check_throws<std::invalid_argument>([] {
+  static_cast<void>(check_throws<std::invalid_argument>([] {
     ryx::run<"ParseFailed">([]() -> std::expected<int, std::errc> {
       return std::stoi("invalid");
     }).match([](int&) { check(false); }, ryx::on<"ParseFailed">([](auto&) {
                check(false);
              }));
-  });
+  }));
 }
 
 void can_catch_a_third_party_exception_as_a_tagged_failure()
@@ -39,8 +39,8 @@ void can_catch_a_third_party_exception_as_a_tagged_failure()
   const auto& failure =
       check_alternative<ryx::Failure<"ParseFailed", std::exception_ptr>>(
           outcome.error());
-  check_throws<std::invalid_argument>(
-      [&] { std::rethrow_exception(failure.cause); });
+  static_cast<void>(check_throws<std::invalid_argument>(
+      [&] { std::rethrow_exception(failure.cause); }));
 }
 
 } // namespace

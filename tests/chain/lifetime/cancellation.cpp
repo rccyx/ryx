@@ -64,6 +64,7 @@ void destroying_suspended_terminal_releases_values_and_unregisters_waiter()
 {
   ManualEvent event;
   std::weak_ptr<int> retained;
+  bool failed = false;
   auto pending =
       ryx::run<"OpenFailed">([&] {
         auto value = std::make_shared<int>(42);
@@ -72,7 +73,7 @@ void destroying_suspended_terminal_releases_values_and_unregisters_waiter()
       })
           .match(
               [&](const auto& value) { return _read_after_signal(event, value); },
-              ryx::on<"OpenFailed">([](auto&) { check(false); }));
+              ryx::on<"OpenFailed">([&](auto&) { failed = true; }));
 
   check(retained.expired());
   check(!event.has_waiter());
@@ -83,7 +84,7 @@ void destroying_suspended_terminal_releases_values_and_unregisters_waiter()
     check(!retained.expired());
   }
   check(!event.has_waiter());
-  check(retained.expired());
+  check(retained.expired() && !failed);
 }
 
 } // namespace

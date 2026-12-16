@@ -9,33 +9,43 @@ LIMITS = {".cpp": 350, ".hpp": 260}
 INCLUDE = re.compile(r'^\s*#\s*include\s*(["<])([^">]+)[">]')
 PUBLIC = {"failure.hpp", "result.hpp", "ryx.hpp", "task.hpp"}
 DEPENDENCIES = {
-    "failure.hpp": set(),
+    "attributes.hpp": set(),
+    "failure.hpp": {"attributes.hpp"},
     "result.hpp": {"result/value.hpp"},
     "result/value.hpp": set(),
     "task.hpp": {"task_output.hpp"},
     "task_output.hpp": {"held.hpp"},
-    "chain/context.hpp": set(),
+    "chain/context.hpp": {"attributes.hpp", "failure.hpp"},
     "chain/callback.hpp": {"task.hpp"},
     "chain/tags.hpp": {"chain/context.hpp", "failure.hpp", "result.hpp"},
-    "chain/match.hpp": {"chain/callback.hpp", "chain/tags.hpp", "failure.hpp"},
+    "chain/match.hpp": {"attributes.hpp", "chain/callback.hpp", "chain/tags.hpp", "failure.hpp"},
     "chain/stage.hpp": {
+        "attributes.hpp",
         "chain/callback.hpp", "chain/context.hpp", "chain/tags.hpp",
         "failure.hpp", "result.hpp", "task.hpp",
     },
-    "held.hpp": set(),
+    "held.hpp": {"attributes.hpp"},
     "chain/execute/frames.hpp": {
+        "attributes.hpp",
         "chain/callback.hpp", "chain/context.hpp", "held.hpp", "chain/stage.hpp",
     },
-    "chain/execute/sync.hpp": {"chain/callback.hpp", "chain/context.hpp"},
+    "chain/execute/chain_frames.hpp": {
+        "attributes.hpp", "chain/context.hpp", "chain/execute/frames.hpp",
+        "chain/execute/sync.hpp", "chain/stage.hpp", "held.hpp",
+    },
+    "chain/execute/sync.hpp": {"attributes.hpp", "chain/callback.hpp", "chain/context.hpp"},
     "chain/execute/route.hpp": {
+        "attributes.hpp",
         "chain/callback.hpp", "chain/match.hpp", "chain/tags.hpp", "held.hpp", "task.hpp",
     },
     "chain/execute/async.hpp": {
+        "attributes.hpp", "chain/execute/chain_frames.hpp",
         "chain/callback.hpp", "chain/context.hpp", "chain/execute/frames.hpp",
         "chain/execute/route.hpp", "chain/execute/sync.hpp",
         "chain/match.hpp", "chain/stage.hpp", "task.hpp", "task_output.hpp",
     },
     "chain/chain.hpp": {
+        "attributes.hpp",
         "chain/callback.hpp", "chain/context.hpp", "chain/execute/async.hpp",
         "chain/execute/sync.hpp", "chain/match.hpp",
         "chain/stage.hpp", "failure.hpp", "result.hpp", "task.hpp",

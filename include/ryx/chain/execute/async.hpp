@@ -1,8 +1,10 @@
 #ifndef RYX_CHAIN_EXECUTE_ASYNC_HPP
 #define RYX_CHAIN_EXECUTE_ASYNC_HPP
 
+#include "ryx/attributes.hpp"
 #include "ryx/chain/callback.hpp"
 #include "ryx/chain/context.hpp"
+#include "ryx/chain/execute/chain_frames.hpp"
 #include "ryx/chain/execute/frames.hpp"
 #include "ryx/chain/execute/route.hpp"
 #include "ryx/chain/execute/sync.hpp"
@@ -24,14 +26,15 @@ template <class Tail, class Terminal, class ContextRef, class Faults,
 struct AsyncRun
 {
   using Output = typename Terminal::Output;
-  using Stages = ChainFrame<Tail, typename Terminal::OnFailure, ContextRef,
-                            InlineSuccess, LocalSuffix>;
+  using Stages =
+      ChainFrame<Tail, typename Terminal::OnFailure, ContextRef, InlineSuccess,
+                 LocalSuffix>;
   static constexpr bool AWAITS_FAILURE = Stages::AWAITS_FAILURE;
   static constexpr bool LOCAL_SUFFIX = LocalSuffix;
 
   Tail& tail;
-  [[no_unique_address]] ContextRef context;
-  [[no_unique_address]] Stages stages;
+  RYX_NO_UNIQUE_ADDRESS ContextRef context;
+  RYX_NO_UNIQUE_ADDRESS Stages stages;
   AsyncFailure<Terminal, Faults> failure;
 
   template <std::size_t I> auto locate()
@@ -136,10 +139,10 @@ private:
   template <class Run, std::size_t... I>
   static consteval auto _boundaries(std::index_sequence<I...>)
   {
-    constexpr std::size_t COUNT =
+    constexpr std::size_t ASYNC_COUNT =
         (std::size_t{0} + ... + static_cast<std::size_t>(FrameAt<Run, I>::ASYNC));
     constexpr std::array<bool, sizeof...(I)> ASYNC{FrameAt<Run, I>::ASYNC...};
-    std::array<std::size_t, COUNT> indices{};
+    std::array<std::size_t, ASYNC_COUNT> indices{};
     std::size_t next = 0;
     for (const auto index : std::array<std::size_t, sizeof...(I)>{I...}) {
       if (ASYNC[index]) {
@@ -205,12 +208,14 @@ private:
   static void _complete_suffix(Chain& chain, Run& run, Binding& terminal)
   {
     using R = typename Run::Output;
+    using Route = SyncRoute<decltype(terminal.on_value),
+                            decltype(terminal.on_failure), decltype(run.context)>;
     auto next = [&](auto& value) -> R {
       return SyncExecutor::resume<R, Prefix::COUNT>(
           chain._tail,
-          SyncRoute{.on_value = terminal.on_value,
-                    .on_failure = terminal.on_failure,
-                    .context = run.context},
+          Route{.on_value = terminal.on_value,
+                .on_failure = terminal.on_failure,
+                .context = run.context},
           value);
     };
     terminal.complete([&]() -> R {

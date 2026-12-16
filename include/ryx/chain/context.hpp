@@ -1,6 +1,7 @@
 #ifndef RYX_CHAIN_CONTEXT_HPP
 #define RYX_CHAIN_CONTEXT_HPP
 
+#include "ryx/attributes.hpp"
 #include "ryx/failure.hpp"
 
 #include <algorithm>
@@ -146,7 +147,7 @@ template <class Local, class Parent> struct Context
   using Values = JoinedContext<typename Parent::Values, ContextValues<Local>>;
 
   Local& local;
-  [[no_unique_address]] Parent parent;
+  RYX_NO_UNIQUE_ADDRESS Parent parent;
 
   // only concatenate references; each owned value is moved once into the fault.
   [[nodiscard]] auto references() const
@@ -177,7 +178,7 @@ struct StaticContext<std::tuple<StaticText<Text>...>, Parent>
   using Values = JoinedContext<typename Parent::Values,
                                ContextValues<std::tuple<StaticText<Text>...>>>;
 
-  [[no_unique_address]] Parent parent;
+  RYX_NO_UNIQUE_ADDRESS Parent parent;
 
   [[nodiscard]] auto references() const
   {

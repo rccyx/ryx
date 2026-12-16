@@ -7,7 +7,6 @@
 
 #include <concepts>
 #include <cstddef>
-#include <cstdlib>
 #include <expected>
 #include <memory>
 #include <optional>
@@ -90,12 +89,12 @@ auto _read_query(ManualEvent& query)
       .ctx("inner");
 }
 
-auto _nested_query(ManualEvent& query, ManualEvent& report)
+auto _nested_query(ManualEvent& query, ManualEvent& report, bool& published)
 {
   return ryx::run<"OpenFailed">([] { return std::expected<void, int>{}; })
       .next([&] { return _read_query(query); })
-      .next([] {
-        std::abort();
+      .next([&published] {
+        published = true;
         return ryx::run<"PublishFailed">(
             [] { return std::expected<void, int>{}; });
       })
@@ -111,7 +110,8 @@ void nested_failure_skips_suffix_and_owns_async_handler_context()
 {
   ManualEvent query;
   ManualEvent report;
-  auto pending = _nested_query(query, report);
+  bool published = false;
+  auto pending = _nested_query(query, report, published);
   check(!query.has_waiter() && !report.has_waiter());
   std::optional<int> output;
   const auto run = capture_awaited(std::move(pending), output);
@@ -119,7 +119,7 @@ void nested_failure_skips_suffix_and_owns_async_handler_context()
   query.signal();
   check(!query.has_waiter() && report.has_waiter() && !output);
   report.signal();
-  check(run.done() && output == 42);
+  check(run.done() && output == 42 && !published);
 }
 
 void cancels_suspended_error_handler()
@@ -127,12 +127,14 @@ void cancels_suspended_error_handler()
   ManualEvent query;
   ManualEvent report;
   std::optional<int> output;
+  bool published = false;
   {
-    const auto run = capture_awaited(_nested_query(query, report), output);
+    const auto run =
+        capture_awaited(_nested_query(query, report, published), output);
     query.signal();
     check(!run.done() && report.has_waiter() && !output);
   }
-  check(!query.has_waiter() && !report.has_waiter() && !output);
+  check(!query.has_waiter() && !report.has_waiter() && !output && !published);
 }
 
 } // namespace

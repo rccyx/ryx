@@ -1,6 +1,7 @@
 #ifndef RYX_CHAIN_MATCH_HPP
 #define RYX_CHAIN_MATCH_HPP
 
+#include "ryx/attributes.hpp"
 #include "ryx/chain/callback.hpp"
 #include "ryx/chain/tags.hpp"
 #include "ryx/failure.hpp"
@@ -16,7 +17,7 @@ template <FixedString Tag, class Fn> struct Arm
 {
   static constexpr auto TAG = Tag;
 
-  [[no_unique_address]] Fn fn;
+  RYX_NO_UNIQUE_ADDRESS Fn fn;
 
   static constexpr std::string_view tag() noexcept
   {
@@ -39,7 +40,7 @@ template <class... Arms> struct MatchArms : Arms...
 
 template <class Fn, class Value> struct ValueArm
 {
-  [[no_unique_address]] Fn fn;
+  RYX_NO_UNIQUE_ADDRESS Fn fn;
 
   decltype(auto) operator()(Value& value)
   {
@@ -49,8 +50,8 @@ template <class Fn, class Value> struct ValueArm
 
 template <class OnValue, class OnFailure> struct Terminal
 {
-  [[no_unique_address]] OnValue on_value;
-  [[no_unique_address]] OnFailure on_failure;
+  RYX_NO_UNIQUE_ADDRESS OnValue on_value;
+  RYX_NO_UNIQUE_ADDRESS OnFailure on_failure;
 };
 
 template <class OnValue, class... Errors> struct MatchReturn

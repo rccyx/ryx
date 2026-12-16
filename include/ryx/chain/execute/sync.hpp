@@ -1,6 +1,7 @@
 #ifndef RYX_CHAIN_EXECUTE_SYNC_HPP
 #define RYX_CHAIN_EXECUTE_SYNC_HPP
 
+#include "ryx/attributes.hpp"
 #include "ryx/chain/callback.hpp"
 #include "ryx/chain/context.hpp"
 
@@ -15,7 +16,7 @@ struct SyncRoute
 {
   OnValue& on_value;
   OnFailure& on_failure;
-  [[no_unique_address]] ContextRef context{};
+  RYX_NO_UNIQUE_ADDRESS ContextRef context{};
 };
 
 struct SyncExecutor

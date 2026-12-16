@@ -24,7 +24,7 @@ Read _unreadable_archive()
   return std::unexpected(std::make_unique<std::errc>(std::errc::io_error));
 }
 
-template <class ReadArchive> auto _load_archive(ReadArchive read)
+template <class ReadArchive> auto _load_archive(ReadArchive read, bool& published)
 {
   return ryx::run<"OpenFailed">([] { return std::expected<void, std::errc>{}; })
       .next([read = std::move(read)]() mutable {
@@ -33,7 +33,10 @@ template <class ReadArchive> auto _load_archive(ReadArchive read)
             .ctx("reading archive.2026.tar.gz");
       })
       .template next<"PublishFailed">(
-          [](int) -> std::expected<void, std::errc> { fail_check(); })
+          [&published](int) {
+            published = true;
+            return std::expected<void, std::errc>{};
+          })
       .ctx("restoring backup");
 }
 
@@ -48,31 +51,37 @@ void _check_read_failure(const ReadFailure& failure)
 
 StartedCoroutine _await_failed_archive(ManualEvent& ready)
 {
-  const auto outcome = co_await _load_archive([&]() -> ryx::task<Read> {
-    co_await ready;
-    co_return _unreadable_archive();
-  });
-  check(!outcome);
+  bool published = false;
+  const auto outcome = co_await _load_archive(
+      [&]() -> ryx::task<Read> {
+        co_await ready;
+        co_return _unreadable_archive();
+      },
+      published);
+  check(!outcome && !published);
   _check_read_failure(check_alternative<ReadFailure>(outcome.error()));
 }
 
 void nested_failure_keeps_its_identity_across_terminals()
 {
-  const auto unexpected_branch = [](auto&&...) -> bool {
-    fail_check();
+  bool published = false;
+  bool unexpected = false;
+  const auto unexpected_branch = [&](auto&&...) {
+    unexpected = true;
+    return false;
   };
   const bool handled =
-      _load_archive(_unreadable_archive)
+      _load_archive(_unreadable_archive, published)
           .match(unexpected_branch, ryx::on<"OpenFailed">(unexpected_branch),
                  ryx::on<"ReadFailed">([](const ReadFailure& failure) {
                    _check_read_failure(failure);
                    return true;
                  }),
                  ryx::on<"PublishFailed">(unexpected_branch));
-  check(handled);
+  check(handled && !unexpected && !published);
 
-  const ryx::Result outcome = _load_archive(_unreadable_archive);
-  check(!outcome);
+  const ryx::Result outcome = _load_archive(_unreadable_archive, published);
+  check(!outcome && !published);
   _check_read_failure(check_alternative<ReadFailure>(outcome.error()));
 
   ManualEvent ready;
