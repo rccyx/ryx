@@ -34,6 +34,11 @@ install(EXPORT ryxTargets
 
 # guard all developer tooling, warnings, sanitizers, and tests so they never leak into downstream consumers.
 if(PROJECT_IS_TOP_LEVEL)
+  if(NOT DEFINED CMAKE_CXX_STANDARD OR CMAKE_CXX_STANDARD MATCHES "^(98|11|14|17|20)$")
+    set(CMAKE_CXX_STANDARD 23)
+  endif()
+  set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
   # disable compiler-specific extensions (-std=c++23 instead of -std=gnu++23) for strict portability.
   if(NOT DEFINED CMAKE_CXX_EXTENSIONS)
     set(CMAKE_CXX_EXTENSIONS OFF)
