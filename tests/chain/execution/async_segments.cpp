@@ -6,6 +6,9 @@
 
 #include <expected>
 #include <optional>
+#include <string>
+#include <tuple>
+#include <utility>
 
 namespace {
 
@@ -99,6 +102,51 @@ void stops_at_first_failed_segment(Checkpoint stop)
   }
 }
 
+void nested_suffix_routes_failure_in_its_own_scope(bool child_fails)
+{
+  ManualEvent event;
+  auto plan =
+      ryx::run<"Start">([] { return std::expected<void, int>{}; })
+          .next([&] {
+            return ryx::run<"Wait">([&]() -> ryx::task<std::expected<void, int>> {
+                     co_await event;
+                     co_return std::expected<void, int>{};
+                   })
+                .next<"Child">([&]() -> std::expected<int, int> {
+                  if (child_fails) {
+                    return std::unexpected(1);
+                  }
+                  return 42;
+                })
+                .ctx<"child">();
+          })
+          .next<"Parent">([](int value) -> std::expected<int, int> {
+            check(value == 42);
+            return std::unexpected(2);
+          })
+          .ctx<"parent">();
+  using Outcome = decltype(plan)::Outcome;
+  std::optional<Outcome> outcome;
+  const auto run = capture_awaited(std::move(plan), outcome);
+  check(event.has_waiter() && !outcome);
+  event.signal();
+  check(run.done() && outcome.has_value());
+  check(!*outcome);
+  if (child_fails) {
+    using Fault =
+        ryx::Failure<"Child", int, "", std::tuple<std::string, std::string>>;
+    const auto& fault = check_alternative<Fault>(outcome->error());
+    check(fault.cause == 1);
+    check(fault.ctx == std::tuple{"parent", "child"});
+  }
+  else {
+    using Fault = ryx::Failure<"Parent", int, "", std::tuple<std::string>>;
+    const auto& fault = check_alternative<Fault>(outcome->error());
+    check(fault.cause == 2);
+    check(fault.ctx == std::tuple{"parent"});
+  }
+}
+
 } // namespace
 
 int main()
@@ -107,4 +155,6 @@ int main()
   stops_at_first_failed_segment(Checkpoint::middle);
   stops_at_first_failed_segment(Checkpoint::suffix);
   stops_at_first_failed_segment(Checkpoint::complete);
+  nested_suffix_routes_failure_in_its_own_scope(true);
+  nested_suffix_routes_failure_in_its_own_scope(false);
 }

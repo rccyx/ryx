@@ -86,6 +86,39 @@ void sync_terminal_consumes_immovable_final_value()
   check(alive == 0);
 }
 
+void nested_suffix_keeps_immovable_value_through_parent_terminal()
+{
+  ManualEvent event;
+  int alive = 0;
+  const auto fail = [](auto&) -> int {
+    fail_check();
+  };
+  auto pending =
+      ryx::run<"Start">([] { return std::expected<void, int>{}; })
+          .next([&] {
+            return ryx::run<"Wait">([&]() -> ryx::task<std::expected<void, int>> {
+                     co_await event;
+                     co_return std::expected<void, int>{};
+                   })
+                .next<"Owner">([&] {
+                  return std::expected<LifetimeProbe, int>(std::in_place, alive);
+                });
+          })
+          .next<"Borrow">([](LifetimeProbe& value) {
+            return std::expected<const int*, int>(&value.alive);
+          })
+          .match(
+              [](const int* count) {
+                check(*count == 1);
+                return 42;
+              },
+              ryx::on<"Start">(fail), ryx::on<"Wait">(fail),
+              ryx::on<"Owner">(fail), ryx::on<"Borrow">(fail));
+  check(alive == 0);
+  check(resume_awaited<int>(event, std::move(pending)) == 42);
+  check(alive == 0);
+}
+
 } // namespace
 
 int main()
@@ -93,4 +126,5 @@ int main()
   promotes_sync_prefix_with_immovable_value();
   sync_suffix_retains_immovable_value_after_async();
   sync_terminal_consumes_immovable_final_value();
+  nested_suffix_keeps_immovable_value_through_parent_terminal();
 }
