@@ -16,9 +16,10 @@ template <class T, class E> class [[nodiscard]] Result
 {
   template <class, class> friend class Result;
 
-  // keep permissive payloads such as std::any out of expected's conversion checks
+  static_assert(std::is_destructible_v<std::unexpected<E>>);
   using Stored = std::conditional_t<std::is_void_v<T>, void, detail::OkValue<T>>;
-  std::expected<Stored, E> _expected;
+  using StoredError = detail::OkValue<E>; // isolate permissive error conversions
+  std::expected<Stored, StoredError> _expected;
 
   template <class Self>
   static constexpr bool CAN_FORWARD_VALUE = [] {
@@ -57,7 +58,7 @@ public:
     requires std::constructible_from<E, Args&&...>
   constexpr explicit Result([[maybe_unused]] std::unexpect_t failure,
                             Args&&... args)
-      : _expected(std::unexpect, std::forward<Args>(args)...)
+      : _expected(std::unexpect, std::in_place, std::forward<Args>(args)...)
   {
   }
 
@@ -122,18 +123,18 @@ public:
   template <class Self>
   [[nodiscard]] constexpr decltype(auto) value(this Self&& self)
   {
-    if constexpr (std::is_void_v<T>) {
-      return std::forward<Self>(self)._expected.value();
+    if (!self) {
+      detail::_bad_value_access(std::forward<Self>(self).error());
     }
-    else {
-      return (std::forward<Self>(self)._expected.value().payload);
+    if constexpr (!std::is_void_v<T>) {
+      return *std::forward<Self>(self);
     }
   }
 
   template <class Self>
   [[nodiscard]] constexpr decltype(auto) error(this Self&& self) noexcept
   {
-    return std::forward<Self>(self)._expected.error();
+    return (std::forward<Self>(self)._expected.error().payload);
   }
 
   template <class U = std::remove_cv_t<T>>
@@ -157,7 +158,7 @@ public:
       template <class Self, class G = E>
       [[nodiscard]] constexpr E error_or(this Self&& self, G&& fallback)
   {
-    return std::forward<Self>(self)._expected.error_or(std::forward<G>(fallback));
+    return detail::_error_or(std::forward<Self>(self), std::forward<G>(fallback));
   }
 
   template <class Self, class Fn>
@@ -230,9 +231,14 @@ public:
   {
     using G = std::remove_cv_t<
         std::invoke_result_t<Fn, decltype(std::declval<Self>().error())>>;
-    return Result<T, G>(detail::FromInvoke{}, [&] {
+    using Next = Result<T, G>;
+    using Output = typename Next::StoredError;
+    return Next(detail::FromInvoke{}, [&] {
       return std::forward<Self>(self)._expected.transform_error(
-          std::forward<Fn>(fn));
+          [&](auto&& stored) -> Output {
+            return Output(detail::FromInvoke{}, std::forward<Fn>(fn),
+                          std::forward<decltype(stored)>(stored).payload);
+          });
     });
   }
 

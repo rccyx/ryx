@@ -157,6 +157,25 @@ void keeps_permissive_payloads_and_errors_distinct()
   auto failure =
       IntResult(err(7)).transform([](int value) { return std::any(value); });
   check(!failure && failure.error() == 7);
+
+  auto erased = std::move(failure).transform_error(
+      [](int cause) { return std::any(cause); });
+  static_assert(std::same_as<decltype(erased), Result<std::any, std::any>>);
+  check(!erased);
+  const auto* cause = std::any_cast<int>(&erased.error());
+  check(cause && *cause == 7);
+
+  const auto copied = erased;
+  auto moved = std::move(erased);
+  check(!copied && !moved);
+  const auto* copied_cause = std::any_cast<int>(&copied.error());
+  const auto* moved_cause = std::any_cast<int>(&moved.error());
+  check(copied_cause && *copied_cause == 7);
+  check(moved_cause && *moved_cause == 7);
+
+  auto fallback = translated.error_or(std::any(9));
+  const auto* fallback_cause = std::any_cast<int>(&fallback);
+  check(fallback_cause && *fallback_cause == 9);
 }
 
 } // namespace

@@ -3,6 +3,7 @@
 #include "check.hpp"
 #include "check_throws.hpp"
 
+#include <any>
 #include <expected>
 #include <system_error>
 #include <utility>
@@ -24,9 +25,19 @@ void value_throws_with_the_tagged_error()
   check(failure.cause == std::errc::invalid_argument);
 }
 
+void value_preserves_the_original_type_erased_error()
+{
+  const ryx::Result<std::any, std::any> outcome = ryx::err(std::any(17));
+  const auto thrown = check_throws<std::bad_expected_access<std::any>>(
+      [&] { static_cast<void>(outcome.value()); });
+  const auto* cause = std::any_cast<int>(&thrown.error());
+  check(cause && *cause == 17);
+}
+
 } // namespace
 
 int main()
 {
   value_throws_with_the_tagged_error();
+  value_preserves_the_original_type_erased_error();
 }
