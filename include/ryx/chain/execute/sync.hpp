@@ -82,12 +82,7 @@ private:
   static R _advance(Cursor<Tail, Route> cursor, Returned&& returned)
   {
     if constexpr (requires { typename Operation::Child; }) {
-      auto next = [&](auto& value) -> R {
-        return _walk<R, I + 1>(cursor, value);
-      };
-      return run<R>(returned, SyncRoute{.on_value = next,
-                                        .on_failure = cursor.route.on_failure,
-                                        .context = cursor.route.context});
+      return _enter_child<R, I>(cursor, returned);
     }
     else {
       if (!returned) {
@@ -95,6 +90,22 @@ private:
       }
       return _walk<R, I + 1>(cursor,
                              _payload<typename Operation::Payload>(returned));
+    }
+  }
+
+  template <class R, std::size_t I, class Tail, class Route, class Child>
+  static R _enter_child(Cursor<Tail, Route> cursor, Child& child)
+  {
+    if constexpr (I + 1 == Tail::COUNT) {
+      return run<R>(child, cursor.route);
+    }
+    else {
+      auto next = [&](auto& value) -> R {
+        return _walk<R, I + 1>(cursor, value);
+      };
+      return run<R>(child, SyncRoute{.on_value = next,
+                                     .on_failure = cursor.route.on_failure,
+                                     .context = cursor.route.context});
     }
   }
 
