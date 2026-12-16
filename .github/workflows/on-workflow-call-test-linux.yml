@@ -21,14 +21,8 @@ jobs:
         exceptions: ['on', 'off']
         target:
           - runner: ubuntu-24.04
-            compiler: 'gcc-13'
-            label: 'gcc-13 (minimum candidate)'
-            arch: 'x86_64'
-            stl: 'libstdc++'
-            flags_on: ''
-            flags_off: '-fno-exceptions -fno-rtti'
-          - runner: ubuntu-24.04
             compiler: 'gcc-14'
+            label: 'gcc-14 (minimum candidate)'
             arch: 'x86_64'
             stl: 'libstdc++'
             flags_on: ''
@@ -59,14 +53,8 @@ jobs:
             flags_on: '-stdlib=libstdc++'
             flags_off: '-stdlib=libstdc++ -fno-exceptions -fno-rtti'
           - runner: ubuntu-24.04
-            compiler: 'clang-17'
-            label: 'clang-17 (minimum candidate)'
-            arch: 'x86_64'
-            stl: 'libc++'
-            flags_on: '-stdlib=libc++'
-            flags_off: '-stdlib=libc++ -fno-exceptions -fno-rtti'
-          - runner: ubuntu-24.04
             compiler: 'clang-18'
+            label: 'clang-18 (minimum candidate)'
             arch: 'x86_64'
             stl: 'libc++'
             flags_on: '-stdlib=libc++'
