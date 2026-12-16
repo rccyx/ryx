@@ -32,11 +32,10 @@ template <class ReadArchive> auto _load_archive(ReadArchive read, bool& publishe
             .template msg<"Cannot read archive">()
             .ctx("reading archive.2026.tar.gz");
       })
-      .template next<"PublishFailed">(
-          [&published](int) {
-            published = true;
-            return std::expected<void, std::errc>{};
-          })
+      .template next<"PublishFailed">([&published](int) {
+        published = true;
+        return std::expected<void, std::errc>{};
+      })
       .ctx("restoring backup");
 }
 
