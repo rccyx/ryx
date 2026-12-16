@@ -55,8 +55,7 @@ template <class Tail> struct NoSuffix
   static constexpr std::size_t BYTES = 0;
 };
 
-template <class Tail, class OnFailure, class ContextRef>
-struct SyncSuffix;
+template <class Tail, class OnFailure, class ContextRef> struct SyncSuffix;
 
 template <class Prefix, class Tail> Prefix& _prefix(Tail& tail)
 {

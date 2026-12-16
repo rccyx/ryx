@@ -26,9 +26,8 @@ template <class Tail, class Terminal, class ContextRef, class Faults,
 struct AsyncRun
 {
   using Output = typename Terminal::Output;
-  using Stages =
-      ChainFrame<Tail, typename Terminal::OnFailure, ContextRef, InlineSuccess,
-                 LocalSuffix>;
+  using Stages = ChainFrame<Tail, typename Terminal::OnFailure, ContextRef,
+                            InlineSuccess, LocalSuffix>;
   static constexpr bool AWAITS_FAILURE = Stages::AWAITS_FAILURE;
   static constexpr bool LOCAL_SUFFIX = LocalSuffix;
 

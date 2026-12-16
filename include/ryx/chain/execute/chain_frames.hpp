@@ -59,9 +59,8 @@ struct StageFrame<Nested<Fn, Input>, OnFailure, ContextRef, Terminal, LocalSuffi
   {
     auto& chain = child.get();
     auto context = _extend_context(chain._frames, route.context);
-    using Scoped =
-        SyncRoute<std::remove_reference_t<decltype(route.on_value)>, OnFailure,
-                  ChildContext>;
+    using Scoped = SyncRoute<std::remove_reference_t<decltype(route.on_value)>,
+                             OnFailure, ChildContext>;
     auto next = [&](auto& value) -> R {
       return SyncExecutor::resume<R, Prefix::COUNT>(
           chain._tail,
