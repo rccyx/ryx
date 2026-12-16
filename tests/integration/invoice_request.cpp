@@ -24,6 +24,11 @@ using QueryFailure =
     ryx::Failure<"QueryFailed", std::exception_ptr, "Could not load invoices",
                  std::tuple<std::string, std::string>>;
 
+struct QueryError : std::runtime_error, std::nested_exception
+{
+  using std::runtime_error::runtime_error;
+};
+
 int _receive_rows(bool connected)
 {
   if (!connected) {
@@ -40,8 +45,7 @@ ryx::task<int> _query_invoices(ManualEvent& ready, bool connected)
     co_return _receive_rows(connected);
   }
   catch (const std::runtime_error&) {
-    // cppcheck-suppress missingReturn
-    std::throw_with_nested(std::runtime_error("database query failed"));
+    throw QueryError("database query failed");
   }
 }
 
@@ -56,14 +60,18 @@ ryx::task<ryx::Result<int, std::exception_ptr>> _load_invoices(ManualEvent& read
   }
 }
 
-void _print_cause(const std::exception& cause)
+void _print_cause(const std::exception_ptr& cause)
 {
-  std::fprintf(stderr, "  caused by: %s\n", cause.what());
   try {
-    std::rethrow_if_nested(cause);
+    std::rethrow_exception(cause);
   }
-  catch (const std::exception& nested) {
-    _print_cause(nested);
+  catch (const QueryError& nested) {
+    // exception matching works with RTTI disabled.
+    std::fprintf(stderr, "  caused by: %s\n", nested.what());
+    _print_cause(nested.nested_ptr());
+  }
+  catch (const std::exception& error) {
+    std::fprintf(stderr, "  caused by: %s\n", error.what());
   }
 }
 
@@ -79,12 +87,7 @@ int _report_query_failure(const QueryFailure& failure)
         (std::fprintf(stderr, "  context: %s\n", frames.c_str()), ...);
       },
       failure.ctx);
-  try {
-    std::rethrow_exception(failure.cause);
-  }
-  catch (const std::runtime_error& cause) {
-    _print_cause(cause);
-  }
+  _print_cause(failure.cause);
   return 1;
 }
 

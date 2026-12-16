@@ -12,9 +12,13 @@ namespace {
 
 struct FailOnExit
 {
+  bool fail;
+
   ~FailOnExit() noexcept(false)
   {
-    throw std::runtime_error("closing the stream failed");
+    if (fail) {
+      throw std::runtime_error("cleanup failed");
+    }
   }
 };
 
@@ -46,19 +50,21 @@ public:
   }
 };
 
-ryx::task<std::unique_ptr<int>> _fail_after_return()
+ryx::task<std::unique_ptr<int>> _return_with_cleanup(bool fail)
 {
-  const FailOnExit guard;
+  const FailOnExit guard{.fail = fail};
   co_return std::make_unique<int>(42);
 }
 
 StartedCoroutine exception_after_return_reaches_the_awaiter()
 {
+  auto output = co_await _return_with_cleanup(false);
+  check(output && *output == 42);
   try {
-    static_cast<void>(co_await _fail_after_return());
+    static_cast<void>(co_await _return_with_cleanup(true));
   }
   catch (const std::runtime_error& error) {
-    check(std::string_view(error.what()) == "closing the stream failed");
+    check(std::string_view(error.what()) == "cleanup failed");
     co_return;
   }
   fail_check();
