@@ -2,6 +2,7 @@
 #define RYX_HELD_HPP
 
 #include "ryx/attributes.hpp"
+
 #include <cstddef>
 #include <memory>
 #include <new>

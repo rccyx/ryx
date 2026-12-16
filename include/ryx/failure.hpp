@@ -2,6 +2,7 @@
 #define RYX_FAILURE_HPP
 
 #include "ryx/attributes.hpp"
+
 #include <cstddef>
 #include <string_view>
 #include <tuple>
