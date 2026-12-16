@@ -419,6 +419,7 @@ The source is licensed under [Apache 2.0](LICENSE).
 | `.next(fn)` | Compose another chain, merging its failure contract. |
 | `.msg<"Text">()` | Attach a compile-time message to the latest tagged operation. |
 | `.ctx(value)` | Attach owned typed context to the whole chain. |
+| `.ctx<"text">()` | Attach compile-time text, materialized as an owned string on failure. |
 | `.match(ok, errors...)` | Execute and exhaustively handle the outcome. |
 | `ryx::on<"Tag">(fn)` | Handle the failure associated with a tag. |
 | `ryx::Result<T, E>` | An expected-backed result type. |
@@ -511,7 +512,7 @@ auto plan = ryx::run<"ReadFailed", read_settings>()
     .next<"ParseFailed", parse_port>();
 ```
 
-The callable stores no function pointer. Both forms retain the same tags, payload types and execution semantics.
+The template form stores no function pointer. Prefer it for named functions known at compile time, especially in async chains where callable storage can occupy coroutine frame space. The argument form accepts named functions too; the optimizer can eliminate their pointer storage when the target is known. Use it for capturing lambdas, stateful callables and runtime-selected functions. Both forms retain the same tags, payload types and execution semantics.
 
 If my operation needs two inputs, I capture the additional one:
 
@@ -1107,6 +1108,7 @@ Ordinary context values are decayed and stored by value. Lvalues are copied when
 | Expression | Field in the public failure |
 |---|---|
 | `.ctx("starting client")` | `std::string` |
+| `.ctx<"starting client">()` | `std::string` |
 | `.ctx(std::string_view(path))` | `std::string` |
 | `.ctx(path)` where `path` is a string | `std::string` |
 | `.ctx(42)` | `int` |
@@ -1132,7 +1134,15 @@ ryx::Result result = std::move(pending);
 
 Character arrays up to 64 bytes, including any terminator, are snapshotted inline. Their owning failure strings are constructed only if the workflow fails. Text supplied as a pointer, string view or larger character array is converted to owned string storage during construction.
 
-A string literal of 48 characters can therefore be captured without allocating a string on success. The length of a runtime string and the storage requirements of arbitrary fields still determine whether building a plan allocates.
+Use `.ctx<"starting client">()` for constant text. The characters are encoded in the type, with no runtime character capture or string allocation on success. On failure, the field is an owned `std::string`, in the same tuple position as with `.ctx(value)`. Mix both forms in the same chain:
+
+```cpp
+auto pending = ryx::run<"LookupFailed">(lookup)
+    .ctx<"opening database">()
+    .ctx(request_id);
+```
+
+The length of a runtime string and the storage requirements of arbitrary fields still determine whether building a plan allocates.
 
 #### Accessing fields
 
@@ -2652,7 +2662,7 @@ const bool completed =
     (co_await StageAwaiter<Run, begin, boundary>{run} && ...);
 ```
 
-The actual template arguments are indexed from the computed boundaries. The synchronous suffix executes only if the fold completed successfully.
+The actual template arguments are indexed from the computed boundaries. The synchronous suffix executes only if the fold completed successfully. When the success and failure handlers are synchronous and the retained suffix fits the existing 4 KiB storage budget, RYX executes the suffix through the synchronous executor instead of reserving its intermediate payloads in the coroutine frame. The planner descends into the final nested async chain, so a child's synchronous suffix can resume the parent suffix directly. Earlier borrowed values remain alive until the terminal finishes.
 
 The source deliberately finishes the fold before testing the suffix condition, because GCC 14 miscompiles the combined form. This is a compiler workaround in the current implementation.
 
