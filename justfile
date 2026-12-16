@@ -32,11 +32,8 @@ cpp_sources := "find include tests -type f \\( -name '*.cpp' -o -name '*.hpp' \\
 	cmake --build --preset test --target ryx_invoice_request
 	status=0; build/test/tests/integration/ryx_invoice_request 2>&1 || status=$?; test "$status" -eq 1
 
-# verify ryx compiles and passes all non-throwing tests with -fno-exceptions -fno-rtti.
-@no-exceptions:
-	cmake --preset no-exceptions
-	cmake --build --preset no-exceptions
-	ctest --preset no-exceptions
+# verify this compiles and passes all non-throwing tests with -fno-exceptions -fno-rtti.
+@no-exceptions: (_test "no-exceptions")
 
 @lint: format-check
 	python3 lint/check.py
@@ -45,8 +42,12 @@ cpp_sources := "find include tests -type f \\( -name '*.cpp' -o -name '*.hpp' \\
 	mapfile -d '' -t headers < <(find include tests -type f -name '*.hpp' -print0); clang-tidy --checks='-*,misc-include-cleaner' "${headers[@]}" -- -x c++ -std=c++23 -Iinclude
 	cppcheck --project=build/lint/compile_commands.json --enable=warning,performance,portability --error-exitcode=1 --inline-suppr --suppress=missingIncludeSystem --suppress=unmatchedSuppression --std=c++23
 
-@sanitizers:
-	for preset in asan ubsan; do cmake --preset "$preset" && cmake --build --preset "$preset" && ctest --preset "$preset" || exit; done
+@sanitizers: (_test "asan") (_test "ubsan")
+
+@_test preset:
+	cmake --preset {{preset}}
+	cmake --build --preset {{preset}}
+	ctest --preset {{preset}}
 
 @clean:
 	cmake -E rm -rf build compile_commands.json
