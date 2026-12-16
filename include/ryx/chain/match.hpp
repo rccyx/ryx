@@ -37,10 +37,20 @@ template <class... Arms> struct MatchArms : Arms...
   using Arms::operator()...;
 };
 
+template <class Fn, class Value> struct ValueArm
+{
+  [[no_unique_address]] Fn fn;
+
+  decltype(auto) operator()(Value& value)
+  {
+    return _invoke(fn, value);
+  }
+};
+
 template <class OnValue, class OnFailure> struct Terminal
 {
-  OnValue on_value;
-  OnFailure on_failure;
+  [[no_unique_address]] OnValue on_value;
+  [[no_unique_address]] OnFailure on_failure;
 };
 
 template <class OnValue, class... Errors> struct MatchReturn
