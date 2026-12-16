@@ -7,12 +7,10 @@ permissions:
 jobs:
   test:
     name: >-
-      ${{ matrix.target.compiler }} (${{ matrix.target.arch }}, ${{ matrix.target.stl }},
-      -DCMAKE_BUILD_TYPE=${{ matrix.config }}
-      ${{ matrix.exceptions == 'off' && '-DDISABLE_EXCEPTIONS=ON' || '' }}
-      ${{ matrix.target.compiler == 'gcc-14' && matrix.config == 'Debug' && (matrix.exceptions == 'off' && 'just no-exceptions' || 'just test') || '-DCMAKE_CXX_STANDARD=23' }}
-      ${{ !(matrix.target.compiler == 'gcc-14' && matrix.config == 'Debug') && matrix.exceptions == 'off' && format('-DCMAKE_CXX_FLAGS=0', matrix.target.flags_off) || '' }}
-      ${{ matrix.exceptions == 'on' && matrix.target.flags_on != '' && format('-DCMAKE_CXX_FLAGS=0', matrix.target.flags_on) || '' }})
+      ${{ matrix.target.label || matrix.target.compiler }} (${{ matrix.target.arch }}, ${{ matrix.target.stl }}, C++23,
+      ${{ matrix.config }}, exceptions=${{ matrix.exceptions }}
+      ${{ matrix.exceptions == 'off' && format('-DCMAKE_CXX_FLAGS={0}', matrix.target.flags_off) || '' }}
+      ${{ matrix.exceptions == 'on' && matrix.target.flags_on != '' && format('-DCMAKE_CXX_FLAGS={0}', matrix.target.flags_on) || '' }})
     runs-on: ${{ matrix.target.runner }}
     timeout-minutes: 60
     strategy:
@@ -21,30 +19,41 @@ jobs:
         config: [Debug, Release]
         exceptions: ['on', 'off']
         target:
+          - runner: windows-2022
+            compiler: 'msvc-2022'
+            label: 'msvc-19.44 (VS 2022 17.14, baseline)'
+            arch: 'x86_64'
+            stl: 'msvc-stl'
+            flags_on: ''
+            flags_off: '/EHs-c- /GR- /D_HAS_EXCEPTIONS=0'
           - runner: windows-2025-vs2026
             compiler: 'msvc'
+            label: 'msvc (VS 2026)'
             arch: 'x86_64'
             stl: 'msvc-stl'
             flags_on: ''
             flags_off: '/EHs-c- /GR- /D_HAS_EXCEPTIONS=0'
           - runner: windows-11-vs2026-arm
             compiler: 'msvc'
+            label: 'msvc (VS 2026)'
             arch: 'arm64'
             stl: 'msvc-stl'
             flags_on: ''
             flags_off: '/EHs-c- /GR- /D_HAS_EXCEPTIONS=0'
           - runner: windows-2025-vs2026
             compiler: 'msvc'
+            label: 'msvc (VS 2026)'
             arch: 'x86'
             stl: 'msvc-stl'
             flags_on: ''
             flags_off: '/EHs-c- /GR- /D_HAS_EXCEPTIONS=0'
           - runner: windows-2025-vs2026
             compiler: 'clang-cl'
+            label: 'clang-cl (VS 2026)'
             arch: 'x86_64'
             stl: 'msvc-stl'
-            flags_on: '-stdlib=msvc-stl'
-            flags_off: '-stdlib=msvc-stl /EHs-c- /GR- /D_HAS_EXCEPTIONS=0'
+            flags_on: ''
+            flags_off: '/EHs-c- /GR- /D_HAS_EXCEPTIONS=0'
           - runner: windows-2025-vs2026
             compiler: 'mingw'
             arch: 'x86_64'

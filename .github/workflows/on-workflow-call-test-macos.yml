@@ -7,12 +7,10 @@ permissions:
 jobs:
   test:
     name: >-
-      ${{ matrix.target.compiler }} (${{ matrix.target.arch }}, ${{ matrix.target.stl }},
-      -DCMAKE_BUILD_TYPE=${{ matrix.config }}
-      ${{ matrix.exceptions == 'off' && '-DDISABLE_EXCEPTIONS=ON' || '' }}
-      ${{ matrix.target.compiler == 'gcc-14' && matrix.config == 'Debug' && (matrix.exceptions == 'off' && 'just no-exceptions' || 'just test') || '-DCMAKE_CXX_STANDARD=23' }}
-      ${{ !(matrix.target.compiler == 'gcc-14' && matrix.config == 'Debug') && matrix.exceptions == 'off' && format('-DCMAKE_CXX_FLAGS=0', matrix.target.flags_off) || '' }}
-      ${{ matrix.exceptions == 'on' && matrix.target.flags_on != '' && format('-DCMAKE_CXX_FLAGS=0', matrix.target.flags_on) || '' }})
+      ${{ matrix.target.label || matrix.target.compiler }} (${{ matrix.target.arch }}, ${{ matrix.target.stl }}, C++23,
+      ${{ matrix.config }}, exceptions=${{ matrix.exceptions }}
+      ${{ matrix.exceptions == 'off' && format('-DCMAKE_CXX_FLAGS={0}', matrix.target.flags_off) || '' }}
+      ${{ matrix.exceptions == 'on' && matrix.target.flags_on != '' && format('-DCMAKE_CXX_FLAGS={0}', matrix.target.flags_on) || '' }})
     runs-on: ${{ matrix.target.runner }}
     timeout-minutes: 60
     strategy:
@@ -23,13 +21,25 @@ jobs:
         target:
           - runner: macos-15
             compiler: 'apple-clang'
+            label: 'apple-clang (Xcode 16.4, baseline)'
+            xcode: '16.4'
             arch: 'arm64'
             stl: 'libc++'
             flags_on: ''
             flags_off: '-fno-exceptions -fno-rtti'
           - runner: macos-15-intel
             compiler: 'apple-clang'
+            label: 'apple-clang (Xcode 16.4, baseline)'
+            xcode: '16.4'
             arch: 'x86_64'
+            stl: 'libc++'
+            flags_on: ''
+            flags_off: '-fno-exceptions -fno-rtti'
+          - runner: macos-26
+            compiler: 'apple-clang'
+            label: 'apple-clang (Xcode 26.6)'
+            xcode: '26.6'
+            arch: 'arm64'
             stl: 'libc++'
             flags_on: ''
             flags_off: '-fno-exceptions -fno-rtti'
@@ -44,6 +54,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: select Xcode
+        if: matrix.target.compiler == 'apple-clang'
+        shell: bash
+        env:
+          XCODE: ${{ matrix.target.xcode }}
+        run: sudo xcode-select -s "/Applications/Xcode_${XCODE}.app/Contents/Developer"
       - name: base runner
         uses: ./.github/actions/base-runner
         with:

@@ -7,12 +7,11 @@ permissions:
 jobs:
   test:
     name: >-
-      ${{ matrix.target.compiler }} (${{ matrix.target.arch }}, ${{ matrix.target.stl }},
-      -DCMAKE_BUILD_TYPE=${{ matrix.config }}
-      ${{ matrix.exceptions == 'off' && '-DDISABLE_EXCEPTIONS=ON' || '' }}
-      ${{ matrix.target.compiler == 'gcc-14' && matrix.config == 'Debug' && (matrix.exceptions == 'off' && 'just no-exceptions' || 'just test') || '-DCMAKE_CXX_STANDARD=23' }}
-      ${{ !(matrix.target.compiler == 'gcc-14' && matrix.config == 'Debug') && matrix.exceptions == 'off' && format('-DCMAKE_CXX_FLAGS=0', matrix.target.flags_off) || '' }}
-      ${{ matrix.exceptions == 'on' && matrix.target.flags_on != '' && format('-DCMAKE_CXX_FLAGS=0', matrix.target.flags_on) || '' }})
+      ${{ matrix.target.label || matrix.target.compiler }} (${{ matrix.target.arch }}, ${{ matrix.target.stl }}, C++23,
+      ${{ matrix.config }}, exceptions=${{ matrix.exceptions }}
+      ${{ matrix.target.compiler == 'gcc-14' && matrix.config == 'Debug' && (matrix.exceptions == 'off' && 'just no-exceptions' || 'just test') || '' }}
+      ${{ !(matrix.target.compiler == 'gcc-14' && matrix.config == 'Debug') && matrix.exceptions == 'off' && format('-DCMAKE_CXX_FLAGS={0}', matrix.target.flags_off) || '' }}
+      ${{ matrix.exceptions == 'on' && matrix.target.flags_on != '' && format('-DCMAKE_CXX_FLAGS={0}', matrix.target.flags_on) || '' }})
     runs-on: ${{ matrix.target.runner }}
     timeout-minutes: 60
     strategy:
@@ -21,6 +20,13 @@ jobs:
         config: [Debug, Release]
         exceptions: ['on', 'off']
         target:
+          - runner: ubuntu-24.04
+            compiler: 'gcc-13'
+            label: 'gcc-13 (minimum candidate)'
+            arch: 'x86_64'
+            stl: 'libstdc++'
+            flags_on: ''
+            flags_off: '-fno-exceptions -fno-rtti'
           - runner: ubuntu-24.04
             compiler: 'gcc-14'
             arch: 'x86_64'
@@ -41,6 +47,7 @@ jobs:
             flags_off: '-fno-exceptions -fno-rtti'
           - runner: ubuntu-24.04
             compiler: 'clang-19'
+            label: 'clang-19 (minimum candidate)'
             arch: 'x86_64'
             stl: 'libstdc++'
             flags_on: '-stdlib=libstdc++'
@@ -52,7 +59,20 @@ jobs:
             flags_on: '-stdlib=libstdc++'
             flags_off: '-stdlib=libstdc++ -fno-exceptions -fno-rtti'
           - runner: ubuntu-24.04
+            compiler: 'clang-17'
+            label: 'clang-17 (minimum candidate)'
+            arch: 'x86_64'
+            stl: 'libc++'
+            flags_on: '-stdlib=libc++'
+            flags_off: '-stdlib=libc++ -fno-exceptions -fno-rtti'
+          - runner: ubuntu-24.04
             compiler: 'clang-18'
+            arch: 'x86_64'
+            stl: 'libc++'
+            flags_on: '-stdlib=libc++'
+            flags_off: '-stdlib=libc++ -fno-exceptions -fno-rtti'
+          - runner: ubuntu-24.04
+            compiler: 'clang-19'
             arch: 'x86_64'
             stl: 'libc++'
             flags_on: '-stdlib=libc++'
