@@ -19,6 +19,23 @@ concept DirectlyAwaitable =
 static_assert(DirectlyAwaitable<ryx::task<int>>);
 static_assert(!DirectlyAwaitable<ryx::task<int>&>);
 
+struct LinkedOutput : ryx::detail::OutputLink<int>
+{
+};
+
+ryx::task<int> _read_linked(int value, LinkedOutput link)
+{
+  check(link.output != nullptr);
+  co_return value;
+}
+
+void promise_binds_output_in_coroutine_frame()
+{
+  int output = 0;
+  const auto run = capture_awaited(_read_linked(42, {}), output);
+  check(run.done() && output == 42);
+}
+
 ryx::task<void> _read_when_awaited(std::shared_ptr<int> value)
 {
   check(*value == 42);
@@ -55,6 +72,7 @@ void dropping_unawaited_task_releases_its_capture()
 
 int main()
 {
+  promise_binds_output_in_coroutine_frame();
   move_assignment_releases_unstarted_frame();
   dropping_unawaited_task_releases_its_capture();
 }
