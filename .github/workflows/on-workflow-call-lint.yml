@@ -7,7 +7,7 @@ permissions:
 jobs:
   check:
     name: just lint
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - name: checkout
@@ -28,4 +28,9 @@ jobs:
           command -v just >/dev/null || sudo apt-get install -y --no-install-recommends just
           echo /usr/lib/llvm-21/bin >> "$GITHUB_PATH"
       - name: lint
-        run: just lint
+        shell: bash
+        run: |
+          clang++ --version
+          clang-tidy --version
+          clang++ -v -E -x c++ /dev/null 2>&1 | grep -E "Selected GCC installation: .*/gcc/x86_64-linux-gnu/14/?$"
+          just lint
