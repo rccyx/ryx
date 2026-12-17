@@ -10,7 +10,6 @@
 #include <system_error>
 #include <tuple>
 #include <utility>
-#include <vector>
 
 namespace {
 
@@ -41,8 +40,8 @@ template <class ReadArchive> auto _load_archive(ReadArchive read, bool& publishe
 
 void _check_read_failure(const ReadFailure& failure)
 {
-  check(failure.tag() == "ReadFailed");
-  check(failure.msg() == "Cannot read archive");
+  check(ReadFailure::tag() == "ReadFailed");
+  check(ReadFailure::msg() == "Cannot read archive");
   check(failure.cause && *failure.cause == std::errc::io_error);
   check(failure.ctx ==
         std::tuple{"restoring backup", "reading archive.2026.tar.gz"});

@@ -10,7 +10,6 @@
 #include <tuple>
 #include <utility>
 #include <variant>
-#include <vector>
 
 namespace {
 
