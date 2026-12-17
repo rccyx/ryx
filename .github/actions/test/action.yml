@@ -42,4 +42,4 @@ runs:
       shell: bash
       env:
         CONFIG: ${{ inputs.config }}
-      run: ctest --preset test -C "$CONFIG" --no-tests=error
+      run: ctest --preset test -C "$CONFIG" --no-tests=error --timeout 30
