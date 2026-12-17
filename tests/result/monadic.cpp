@@ -18,7 +18,7 @@ using IntResult = Result<int, int>;
 
 template <class Arg> struct FallibleCategory
 {
-  template <class T> constexpr auto operator()(T&&) const
+  template <class T> constexpr auto operator()([[maybe_unused]] T&& value) const
   {
     static_assert(std::same_as<T&&, Arg>);
     return Result<int, int>(ok(42));

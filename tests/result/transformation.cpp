@@ -30,7 +30,8 @@ struct Immovable
 struct Category
 {
   template <class T>
-  constexpr auto operator()(T&&) const -> std::type_identity<T&&>
+  constexpr auto operator()([[maybe_unused]] T&& value) const
+      -> std::type_identity<T&&>
   {
     return {};
   }
@@ -147,12 +148,12 @@ void keeps_permissive_payloads_and_errors_distinct()
       IntResult(ok(42)).transform([](int value) { return std::any(value); });
   check(mapped.has_value());
   const auto* payload = std::any_cast<int>(&*mapped);
-  check(payload && *payload == 42);
+  check(payload != nullptr && *payload == 42);
   auto translated =
       std::move(mapped).transform_error([](int cause) { return std::any(cause); });
   check(translated.has_value());
   const auto* retained = std::any_cast<int>(&*translated);
-  check(retained && *retained == 42);
+  check(retained != nullptr && *retained == 42);
 
   auto failure =
       IntResult(err(7)).transform([](int value) { return std::any(value); });
@@ -163,19 +164,19 @@ void keeps_permissive_payloads_and_errors_distinct()
   static_assert(std::same_as<decltype(erased), Result<std::any, std::any>>);
   check(!erased);
   const auto* cause = std::any_cast<int>(&erased.error());
-  check(cause && *cause == 7);
+  check(cause != nullptr && *cause == 7);
 
   const auto copied = erased;
   auto moved = std::move(erased);
   check(!copied && !moved);
   const auto* copied_cause = std::any_cast<int>(&copied.error());
   const auto* moved_cause = std::any_cast<int>(&moved.error());
-  check(copied_cause && *copied_cause == 7);
-  check(moved_cause && *moved_cause == 7);
+  check(copied_cause != nullptr && *copied_cause == 7);
+  check(moved_cause != nullptr && *moved_cause == 7);
 
   auto fallback = translated.error_or(std::any(9));
   const auto* fallback_cause = std::any_cast<int>(&fallback);
-  check(fallback_cause && *fallback_cause == 9);
+  check(fallback_cause != nullptr && *fallback_cause == 9);
 }
 
 } // namespace

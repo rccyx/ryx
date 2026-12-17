@@ -31,7 +31,7 @@ void value_preserves_the_original_type_erased_error()
   const auto thrown = check_throws<std::bad_expected_access<std::any>>(
       [&] { static_cast<void>(outcome.value()); });
   const auto* cause = std::any_cast<int>(&thrown.error());
-  check(cause && *cause == 17);
+  check(cause != nullptr && *cause == 17);
 }
 
 } // namespace

@@ -4,6 +4,7 @@
 
 #include <any>
 #include <concepts>
+#include <expected>
 #include <system_error>
 #include <utility>
 

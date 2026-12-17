@@ -3,6 +3,7 @@
 #include "check.hpp"
 
 #include <concepts>
+#include <expected>
 #include <memory>
 #include <utility>
 
@@ -69,7 +70,16 @@ void void_results_expose_their_selected_branch()
   const Result<void, int> success = ok();
   const Result<void, int> failure = err(3);
   check(success.error_or(4) == 4 && failure.error_or(4) == 3);
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
+  try {
+    success.value();
+  }
+  catch (const std::bad_expected_access<int>&) {
+    fail_check();
+  }
+#else
   success.value();
+#endif
 }
 
 void rvalue_access_moves_the_selected_payload_or_cause()
