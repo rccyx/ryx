@@ -4,8 +4,8 @@
 #include "manual_event.hpp"
 #include "start_awaiting.hpp"
 
-#include <array>
 #include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -18,6 +18,7 @@
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#include <variant>
 
 namespace {
 
@@ -53,7 +54,7 @@ void preserves_heterogeneous_owned_values_in_order()
               })
                   .ctx(request)
                   .ctx(std::string_view(storage))
-                  .ctx(std::move(owner))
+                  .ctx(std::exchange(owner, nullptr))
                   .ctx(RetryMetadata{2})
                   .ctx(code)
                   .ctx(source)
@@ -83,7 +84,8 @@ void preserves_heterogeneous_owned_values_in_order()
   check(std::get<4>(fault.ctx) == code);
   check(std::get<5>(fault.ctx).line() == source.line());
   check(std::get<6>(fault.ctx) == "text");
-  check(std::get<7>(fault.ctx).get() == 43);
+  check(&std::get<7>(fault.ctx).get() == &referenced);
+  check(std::get<7>(fault.ctx).get() == referenced && referenced == 43);
   check(std::get<8>(fault.ctx).attempt == 3);
 }
 
@@ -127,7 +129,10 @@ void static_only_context_is_owned_after_suspension()
   const auto run = capture_awaited(std::move(pending), observed);
   check(ready.has_waiter() && !observed);
   ready.signal();
-  check(run.done() && observed.has_value());
+  check(run.done());
+  if (!observed.has_value()) {
+    fail_check();
+  }
   const auto& outcome = *observed;
   check(!outcome);
   const auto& fault = check_alternative<Fault>(outcome.error());
@@ -138,8 +143,8 @@ void static_only_context_is_owned_after_suspension()
 template <int N> consteval auto _tag()
 {
   auto tag = ryx::FixedString{"Level00"};
-  tag.text[5] = static_cast<char>('0' + N / 10);
-  tag.text[6] = static_cast<char>('0' + N % 10);
+  tag.text[5] = static_cast<char>('0' + (N / 10));
+  tag.text[6] = static_cast<char>('0' + (N % 10));
   return tag;
 }
 
@@ -162,7 +167,8 @@ template <int N> auto _deep()
   }
 }
 
-template <std::size_t... I> void _check_deep(std::index_sequence<I...>)
+template <std::size_t... I>
+void _check_deep([[maybe_unused]] std::index_sequence<I...> indices)
 {
   using Context = std::tuple<Level<static_cast<int>(I)>...>;
   using Fault = ryx::Failure<"Level14", int, "", Context>;
@@ -239,7 +245,7 @@ void retains_typed_context_across_suspended_failure_handler()
           .next([&query, owner = std::move(owner)]() mutable {
             return ryx::run<"QueryFailed">([&query] { return _query(query); })
                 .msg<"query failed">()
-                .ctx(std::move(owner));
+                .ctx(std::exchange(owner, nullptr));
           })
           .ctx(RequestMetadata{17})
           .match([] { return 0; }, ryx::on<"OpenFailed">([](auto&) { return -1; }),

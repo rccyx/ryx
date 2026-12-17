@@ -46,26 +46,30 @@ void _check_exception_after_signal(ManualEvent& event, ryx::task<void> pending)
 void await_rethrows_a_stage_exception()
 {
   ManualEvent stage_event;
+  bool completed = false;
   _check_exception_after_signal(
       stage_event,
       ryx::run<"ReadFailed">([&]() -> ryx::task<std::expected<void, std::errc>> {
         co_await _throw_after_signal(stage_event);
         co_return std::expected<void, std::errc>{};
-      }).match([] { check(false); }, ryx::on<"ReadFailed">([](auto&) {
-                 check(false);
+      }).match([&] { completed = true; }, ryx::on<"ReadFailed">([&](auto&) {
+                 completed = true;
                })));
+  check(!completed);
 }
 
 void await_rethrows_a_handler_exception()
 {
   ManualEvent handler_event;
+  bool completed = false;
   _check_exception_after_signal(
       handler_event,
       ryx::run<"ReadFailed">([]() -> std::expected<void, std::errc> {
         return std::unexpected(std::errc::io_error);
-      }).match([] { check(false); }, ryx::on<"ReadFailed">([&](auto&) {
+      }).match([&] { completed = true; }, ryx::on<"ReadFailed">([&](auto&) {
                  return _throw_after_signal(handler_event);
                })));
+  check(!completed);
 }
 
 StartedCoroutine _observe_direct_await_exception(ManualEvent& event, bool& caught)

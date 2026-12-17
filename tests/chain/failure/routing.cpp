@@ -91,6 +91,9 @@ void routes_each_failure_and_keeps_exact_types()
       {.input = "8080",  .terminal = {.port = 8080, .tag = {}, .ctx = {}}},
   };
 
+  const auto frames_to_strings = [](const auto&... frames) {
+    return std::vector<std::string>{frames...};
+  };
   for (const auto& entry : cases) {
     std::vector<Observation> observed;
     const auto report =
@@ -99,11 +102,7 @@ void routes_each_failure_and_keeps_exact_types()
           static_assert(std::same_as<decltype(error.cause), std::errc>);
           observed.push_back({.tag = error.tag(),
                               .cause = error.cause,
-                              .ctx = std::apply(
-                                  [](const auto&... frames) {
-                                    return std::vector<std::string>{frames...};
-                                  },
-                                  error.ctx)});
+                              .ctx = std::apply(frames_to_strings, error.ctx)});
         };
     ryx::run<"InputMissing">([&] { return _read_port_text(entry.input); })
         .next(_decode)

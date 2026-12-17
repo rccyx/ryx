@@ -81,7 +81,7 @@ void binds_functions_without_storing_addresses()
   auto async =
       ryx::run<"A", _seed>().next<"B", _async_increment>().next<"C", _increment>();
   std::optional<decltype(async)::Outcome> output;
-  const auto driver = capture_awaited(std::move(async), output);
+  const auto driver = capture_awaited(async, output);
   check(driver.done() && output && static_cast<bool>(*output) && **output == 42);
 }
 
