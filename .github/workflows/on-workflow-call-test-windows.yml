@@ -12,50 +12,47 @@ jobs:
       ${{ matrix.exceptions == 'off' && format('-DCMAKE_CXX_FLAGS={0}', matrix.target.flags_off) || '' }}
       ${{ matrix.exceptions == 'on' && matrix.target.flags_on != '' && format('-DCMAKE_CXX_FLAGS={0}', matrix.target.flags_on) || '' }})
     runs-on: ${{ matrix.target.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         config: [Debug, Release]
         exceptions: ['on', 'off']
         target:
-          - runner: windows-2022
-            compiler: 'msvc-2022'
-            label: 'msvc-19.44 (VS 2022 17.14, baseline)'
-            arch: 'x86_64'
-            stl: 'msvc-stl'
-            flags_on: ''
-            flags_off: '/EHs-c- /GR- /D_HAS_EXCEPTIONS=0'
+          # MSVC 19.52 / Build Tools 14.52, stable C++23: 2026-11-10
           - runner: windows-2025-vs2026
-            compiler: 'msvc'
-            label: 'msvc (VS 2026)'
+            compiler: 'msvc-19.52'
+            label: 'msvc-19.52 (VS 2026, minimum)'
             arch: 'x86_64'
             stl: 'msvc-stl'
             flags_on: ''
             flags_off: '/EHs-c- /GR- /D_HAS_EXCEPTIONS=0'
+          # MSVC 19.52 / Build Tools 14.52, stable C++23: 2026-11-10
           - runner: windows-11-vs2026-arm
-            compiler: 'msvc'
-            label: 'msvc (VS 2026)'
+            compiler: 'msvc-19.52'
+            label: 'msvc-19.52 (VS 2026, minimum)'
             arch: 'arm64'
             stl: 'msvc-stl'
             flags_on: ''
             flags_off: '/EHs-c- /GR- /D_HAS_EXCEPTIONS=0'
+          # MSVC 19.52 / Build Tools 14.52, stable C++23: 2026-11-10
           - runner: windows-2025-vs2026
-            compiler: 'msvc'
-            label: 'msvc (VS 2026)'
+            compiler: 'msvc-19.52'
+            label: 'msvc-19.52 (VS 2026, minimum)'
             arch: 'x86'
             stl: 'msvc-stl'
             flags_on: ''
             flags_off: '/EHs-c- /GR- /D_HAS_EXCEPTIONS=0'
           - runner: windows-2025-vs2026
             compiler: 'clang-cl'
-            label: 'clang-cl (VS 2026)'
+            label: 'clang-cl (VS 2026 bundled LLVM)'
             arch: 'x86_64'
             stl: 'msvc-stl'
             flags_on: ''
             flags_off: '/EHs-c- /GR- /D_HAS_EXCEPTIONS=0'
           - runner: windows-2025-vs2026
             compiler: 'mingw'
+            label: 'gcc-16 (MinGW UCRT64)'
             arch: 'x86_64'
             stl: 'libstdc++'
             flags_on: ''

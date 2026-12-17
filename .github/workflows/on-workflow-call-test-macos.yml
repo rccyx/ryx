@@ -19,30 +19,31 @@ jobs:
         config: [Debug, Release]
         exceptions: ['on', 'off']
         target:
+          # Xcode 16.4, clang-1700.0.13.5: 2025-05-27 (minimum)
           - runner: macos-15
-            compiler: 'apple-clang'
-            label: 'apple-clang (Xcode 16.4, baseline)'
-            xcode: '16.4'
+            compiler: 'apple-clang-17'
+            label: 'apple-clang-17 (Xcode 16.4, minimum)'
             arch: 'arm64'
             stl: 'libc++'
             flags_on: ''
             flags_off: '-fno-exceptions -fno-rtti'
+          # Xcode 16.4, clang-1700.0.13.5: 2025-05-27 (minimum)
           - runner: macos-15-intel
-            compiler: 'apple-clang'
-            label: 'apple-clang (Xcode 16.4, baseline)'
-            xcode: '16.4'
+            compiler: 'apple-clang-17'
+            label: 'apple-clang-17 (Xcode 16.4, minimum)'
             arch: 'x86_64'
             stl: 'libc++'
             flags_on: ''
             flags_off: '-fno-exceptions -fno-rtti'
+          # Xcode 26.6, clang-2100.1.1.101: 2026-06-25
           - runner: macos-26
-            compiler: 'apple-clang'
-            label: 'apple-clang (Xcode 26.6)'
-            xcode: '26.6'
+            compiler: 'apple-clang-21'
+            label: 'apple-clang-21 (Xcode 26.6)'
             arch: 'arm64'
             stl: 'libc++'
             flags_on: ''
             flags_off: '-fno-exceptions -fno-rtti'
+          # GCC 16 first stable release: 2026-04-30
           - runner: macos-15
             compiler: 'gcc-16'
             arch: 'arm64'
@@ -54,12 +55,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: select Xcode
-        if: matrix.target.compiler == 'apple-clang'
-        shell: bash
-        env:
-          XCODE: ${{ matrix.target.xcode }}
-        run: sudo xcode-select -s "/Applications/Xcode_${XCODE}.app/Contents/Developer"
       - name: base runner
         uses: ./.github/actions/base-runner
         with:

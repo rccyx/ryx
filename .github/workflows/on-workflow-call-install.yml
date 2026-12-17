@@ -36,7 +36,7 @@ jobs:
             recipe: ''
             label: gcc-16 (x86_64, libstdc++, relocatable-install)
           - runner: macos-15
-            compiler: apple-clang
+            compiler: apple-clang-17
             arch: arm64
             stl: libc++
             config: Release
@@ -45,9 +45,9 @@ jobs:
             linker_flags: ''
             mode: find-package
             recipe: ''
-            label: apple-clang (arm64, libc++, find-package)
+            label: apple-clang-17 (Xcode 16.4, arm64, libc++, find-package)
           - runner: macos-15
-            compiler: apple-clang
+            compiler: apple-clang-17
             arch: arm64
             stl: libc++
             config: Release
@@ -56,9 +56,9 @@ jobs:
             linker_flags: ''
             mode: relocatable-install
             recipe: ''
-            label: apple-clang (arm64, libc++, relocatable-install)
+            label: apple-clang-17 (Xcode 16.4, arm64, libc++, relocatable-install)
           - runner: windows-2025-vs2026
-            compiler: msvc
+            compiler: msvc-19.52
             arch: x86_64
             stl: msvc-stl
             config: Release
@@ -67,9 +67,9 @@ jobs:
             linker_flags: ''
             mode: find-package
             recipe: ''
-            label: msvc (x86_64, msvc-stl, find-package)
+            label: msvc-19.52 (x86_64, msvc-stl, find-package)
           - runner: windows-2025-vs2026
-            compiler: msvc
+            compiler: msvc-19.52
             arch: x86_64
             stl: msvc-stl
             config: Release
@@ -78,7 +78,7 @@ jobs:
             linker_flags: ''
             mode: relocatable-install
             recipe: ''
-            label: msvc (x86_64, msvc-stl, relocatable-install)
+            label: msvc-19.52 (x86_64, msvc-stl, relocatable-install)
     steps:
       - name: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

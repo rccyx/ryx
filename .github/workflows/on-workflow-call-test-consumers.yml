@@ -80,7 +80,7 @@ jobs:
             recipe: ''
             label: gcc-16 (x86_64, libstdc++, multi-tu)
           - runner: macos-15
-            compiler: apple-clang
+            compiler: apple-clang-17
             arch: arm64
             stl: libc++
             config: Release
@@ -89,9 +89,9 @@ jobs:
             linker_flags: ''
             mode: fetch-content
             recipe: ''
-            label: apple-clang (arm64, libc++, fetch-content)
+            label: apple-clang-17 (Xcode 16.4, arm64, libc++, fetch-content)
           - runner: macos-15
-            compiler: apple-clang
+            compiler: apple-clang-17
             arch: arm64
             stl: libc++
             config: Release
@@ -100,9 +100,9 @@ jobs:
             linker_flags: ''
             mode: add-subdirectory
             recipe: ''
-            label: apple-clang (arm64, libc++, add-subdirectory)
+            label: apple-clang-17 (Xcode 16.4, arm64, libc++, add-subdirectory)
           - runner: macos-15
-            compiler: apple-clang
+            compiler: apple-clang-17
             arch: arm64
             stl: libc++
             config: Release
@@ -111,9 +111,9 @@ jobs:
             linker_flags: ''
             mode: direct-include
             recipe: ''
-            label: apple-clang (arm64, libc++, direct-include)
+            label: apple-clang-17 (Xcode 16.4, arm64, libc++, direct-include)
           - runner: macos-15
-            compiler: apple-clang
+            compiler: apple-clang-17
             arch: arm64
             stl: libc++
             config: Release
@@ -122,9 +122,9 @@ jobs:
             linker_flags: ''
             mode: static-consumer
             recipe: ''
-            label: apple-clang (arm64, libc++, static-consumer)
+            label: apple-clang-17 (Xcode 16.4, arm64, libc++, static-consumer)
           - runner: macos-15
-            compiler: apple-clang
+            compiler: apple-clang-17
             arch: arm64
             stl: libc++
             config: Release
@@ -133,9 +133,9 @@ jobs:
             linker_flags: ''
             mode: shared-consumer
             recipe: ''
-            label: apple-clang (arm64, libc++, shared-consumer)
+            label: apple-clang-17 (Xcode 16.4, arm64, libc++, shared-consumer)
           - runner: macos-15
-            compiler: apple-clang
+            compiler: apple-clang-17
             arch: arm64
             stl: libc++
             config: Release
@@ -144,9 +144,9 @@ jobs:
             linker_flags: ''
             mode: multi-tu
             recipe: ''
-            label: apple-clang (arm64, libc++, multi-tu)
+            label: apple-clang-17 (Xcode 16.4, arm64, libc++, multi-tu)
           - runner: windows-2025-vs2026
-            compiler: msvc
+            compiler: msvc-19.52
             arch: x86_64
             stl: msvc-stl
             config: Release
@@ -155,9 +155,9 @@ jobs:
             linker_flags: ''
             mode: fetch-content
             recipe: ''
-            label: msvc (x86_64, msvc-stl, fetch-content)
+            label: msvc-19.52 (x86_64, msvc-stl, fetch-content)
           - runner: windows-2025-vs2026
-            compiler: msvc
+            compiler: msvc-19.52
             arch: x86_64
             stl: msvc-stl
             config: Release
@@ -166,9 +166,9 @@ jobs:
             linker_flags: ''
             mode: add-subdirectory
             recipe: ''
-            label: msvc (x86_64, msvc-stl, add-subdirectory)
+            label: msvc-19.52 (x86_64, msvc-stl, add-subdirectory)
           - runner: windows-2025-vs2026
-            compiler: msvc
+            compiler: msvc-19.52
             arch: x86_64
             stl: msvc-stl
             config: Release
@@ -177,9 +177,9 @@ jobs:
             linker_flags: ''
             mode: direct-include
             recipe: ''
-            label: msvc (x86_64, msvc-stl, direct-include)
+            label: msvc-19.52 (x86_64, msvc-stl, direct-include)
           - runner: windows-2025-vs2026
-            compiler: msvc
+            compiler: msvc-19.52
             arch: x86_64
             stl: msvc-stl
             config: Release
@@ -188,9 +188,9 @@ jobs:
             linker_flags: ''
             mode: static-consumer
             recipe: ''
-            label: msvc (x86_64, msvc-stl, static-consumer)
+            label: msvc-19.52 (x86_64, msvc-stl, static-consumer)
           - runner: windows-2025-vs2026
-            compiler: msvc
+            compiler: msvc-19.52
             arch: x86_64
             stl: msvc-stl
             config: Release
@@ -199,9 +199,9 @@ jobs:
             linker_flags: ''
             mode: shared-consumer
             recipe: ''
-            label: msvc (x86_64, msvc-stl, shared-consumer)
+            label: msvc-19.52 (x86_64, msvc-stl, shared-consumer)
           - runner: windows-2025-vs2026
-            compiler: msvc
+            compiler: msvc-19.52
             arch: x86_64
             stl: msvc-stl
             config: Release
@@ -210,7 +210,7 @@ jobs:
             linker_flags: ''
             mode: multi-tu
             recipe: ''
-            label: msvc (x86_64, msvc-stl, multi-tu)
+            label: msvc-19.52 (x86_64, msvc-stl, multi-tu)
     steps:
       - name: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

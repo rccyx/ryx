@@ -20,69 +20,66 @@ jobs:
         config: [Debug, Release]
         exceptions: ['on', 'off']
         target:
+          # gcc-14 first stable release: 2024-05-07
           - runner: ubuntu-24.04
             compiler: 'gcc-14'
-            label: 'gcc-14 (minimum candidate)'
+            label: 'gcc-14 (minimum)'
             arch: 'x86_64'
             stl: 'libstdc++'
             flags_on: ''
             flags_off: '-fno-exceptions -fno-rtti'
-          - runner: ubuntu-26.04
-            compiler: 'gcc-15'
-            arch: 'x86_64'
-            stl: 'libstdc++'
-            flags_on: ''
-            flags_off: '-fno-exceptions -fno-rtti'
+          # gcc-16 first stable release: 2026-04-30
           - runner: ubuntu-26.04
             compiler: 'gcc-16'
             arch: 'x86_64'
             stl: 'libstdc++'
             flags_on: ''
             flags_off: '-fno-exceptions -fno-rtti'
+          # clang-19 first stable release: 2024-09-17
           - runner: ubuntu-24.04
             compiler: 'clang-19'
-            label: 'clang-19 (minimum candidate)'
+            label: 'clang-19 (minimum)'
             arch: 'x86_64'
             stl: 'libstdc++'
             flags_on: '-stdlib=libstdc++'
             flags_off: '-stdlib=libstdc++ -fno-exceptions -fno-rtti'
+          # clang-22 first stable release: 2026-02-24
           - runner: ubuntu-26.04
             compiler: 'clang-22'
             arch: 'x86_64'
             stl: 'libstdc++'
             flags_on: '-stdlib=libstdc++'
             flags_off: '-stdlib=libstdc++ -fno-exceptions -fno-rtti'
-          - runner: ubuntu-24.04
-            compiler: 'clang-18'
-            label: 'clang-18 (minimum candidate)'
-            arch: 'x86_64'
-            stl: 'libc++'
-            flags_on: '-stdlib=libc++'
-            flags_off: '-stdlib=libc++ -fno-exceptions -fno-rtti'
+          # clang-19 first stable release: 2024-09-17
           - runner: ubuntu-24.04
             compiler: 'clang-19'
+            label: 'clang-19 (minimum)'
             arch: 'x86_64'
             stl: 'libc++'
             flags_on: '-stdlib=libc++'
             flags_off: '-stdlib=libc++ -fno-exceptions -fno-rtti'
+          # clang-22 first stable release: 2026-02-24
           - runner: ubuntu-26.04
             compiler: 'clang-22'
             arch: 'x86_64'
             stl: 'libc++'
             flags_on: '-stdlib=libc++'
             flags_off: '-stdlib=libc++ -fno-exceptions -fno-rtti'
+          # gcc-16 first stable release: 2026-04-30
           - runner: ubuntu-26.04-arm
             compiler: 'gcc-16'
             arch: 'arm64'
             stl: 'libstdc++'
             flags_on: ''
             flags_off: '-fno-exceptions -fno-rtti'
+          # clang-22 first stable release: 2026-02-24
           - runner: ubuntu-26.04-arm
             compiler: 'clang-22'
             arch: 'arm64'
             stl: 'libstdc++'
             flags_on: '-stdlib=libstdc++'
             flags_off: '-stdlib=libstdc++ -fno-exceptions -fno-rtti'
+          # clang-22 first stable release: 2026-02-24
           - runner: ubuntu-26.04-arm
             compiler: 'clang-22'
             arch: 'arm64'
