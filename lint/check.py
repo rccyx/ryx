@@ -21,16 +21,16 @@ DEPENDENCIES = {
     "chain/match.hpp": {"attributes.hpp", "chain/callback.hpp", "chain/tags.hpp", "failure.hpp"},
     "chain/stage.hpp": {
         "attributes.hpp",
-        "chain/callback.hpp", "chain/context.hpp", "chain/tags.hpp",
+        "chain/callback.hpp", "chain/tags.hpp",
         "failure.hpp", "result.hpp", "task.hpp",
     },
     "held.hpp": {"attributes.hpp"},
     "chain/execute/frames.hpp": {
         "attributes.hpp",
-        "chain/callback.hpp", "chain/context.hpp", "held.hpp", "chain/stage.hpp",
+        "chain/callback.hpp", "held.hpp", "chain/stage.hpp",
     },
     "chain/execute/chain_frames.hpp": {
-        "attributes.hpp", "chain/context.hpp", "chain/execute/frames.hpp",
+        "attributes.hpp", "chain/callback.hpp", "chain/context.hpp", "chain/execute/frames.hpp",
         "chain/execute/sync.hpp", "chain/stage.hpp", "held.hpp",
     },
     "chain/execute/sync.hpp": {"attributes.hpp", "chain/callback.hpp", "chain/context.hpp"},
@@ -42,7 +42,7 @@ DEPENDENCIES = {
         "attributes.hpp", "chain/execute/chain_frames.hpp",
         "chain/callback.hpp", "chain/context.hpp", "chain/execute/frames.hpp",
         "chain/execute/route.hpp", "chain/execute/sync.hpp",
-        "chain/match.hpp", "chain/stage.hpp", "task.hpp", "task_output.hpp",
+        "chain/match.hpp", "task.hpp", "task_output.hpp",
     },
     "chain/chain.hpp": {
         "attributes.hpp",

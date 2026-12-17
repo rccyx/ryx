@@ -9,7 +9,6 @@
 #include "ryx/chain/execute/route.hpp"
 #include "ryx/chain/execute/sync.hpp"
 #include "ryx/chain/match.hpp"
-#include "ryx/chain/stage.hpp"
 #include "ryx/task.hpp"
 #include "ryx/task_output.hpp"
 
@@ -136,7 +135,8 @@ struct AsyncExecutor
 
 private:
   template <class Run, std::size_t... I>
-  static consteval auto _boundaries(std::index_sequence<I...>)
+  static consteval auto
+  _boundaries([[maybe_unused]] std::index_sequence<I...> indices_sequence)
   {
     constexpr std::size_t ASYNC_COUNT =
         (std::size_t{0} + ... + static_cast<std::size_t>(FrameAt<Run, I>::ASYNC));

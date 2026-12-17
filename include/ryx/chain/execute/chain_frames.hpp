@@ -2,6 +2,7 @@
 #define RYX_CHAIN_EXECUTE_CHAIN_FRAMES_HPP
 
 #include "ryx/attributes.hpp"
+#include "ryx/chain/callback.hpp"
 #include "ryx/chain/context.hpp"
 #include "ryx/chain/execute/frames.hpp"
 #include "ryx/chain/execute/sync.hpp"
@@ -146,9 +147,10 @@ struct ChainFrame<Stage<Previous, Operation>, OnFailure, ContextRef, Terminal,
 };
 
 // Synchronous stages after the final suspension can use local storage.
-template <class Tail, class OnFailure, class ContextRef>
-struct SyncSuffix : NoSuffix<Tail>
+template <class Tail, class OnFailure, class ContextRef> struct SyncSuffix
 {
+  using Prefix = Tail;
+  static constexpr std::size_t BYTES = 0;
 };
 
 template <class Previous, class Operation, class OnFailure, class ContextRef>

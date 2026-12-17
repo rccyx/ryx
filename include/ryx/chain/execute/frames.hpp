@@ -3,7 +3,6 @@
 
 #include "ryx/attributes.hpp"
 #include "ryx/chain/callback.hpp"
-#include "ryx/chain/context.hpp"
 #include "ryx/chain/stage.hpp"
 #include "ryx/held.hpp"
 
