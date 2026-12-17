@@ -41,7 +41,7 @@ runs:
         if [[ "$MODE" == direct-include && "$CMAKE_GENERATOR" == Ninja ]]; then
           mkdir -p build/ci-direct
           read -r -a compiler_flags <<< "$FLAGS"
-          "$CXX" -std=c++23 "${compiler_flags[@]}" -Iinclude .github/fixtures/consumer/main.cpp .github/fixtures/consumer/adapter.cpp -o build/ci-direct/consumer
+          "$CXX" -std=c++23 ${compiler_flags[@]+"${compiler_flags[@]}"} -Iinclude .github/fixtures/consumer/main.cpp .github/fixtures/consumer/adapter.cpp -o build/ci-direct/consumer
           if [[ "$RUNNER_OS" == Windows ]]; then
             build/ci-direct/consumer.exe
           else
