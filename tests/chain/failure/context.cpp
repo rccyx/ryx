@@ -7,7 +7,6 @@
 #include <concepts>
 #include <cstddef>
 #include <expected>
-#include <functional>
 #include <memory>
 #include <string>
 #include <tuple>
@@ -59,8 +58,7 @@ ryx::task<std::expected<void, int>> _fail(ManualEvent& event)
 auto _child(ManualEvent& event)
 {
   return ryx::run<"Child">([] { return std::expected<void, int>{}; }).next([&] {
-    return _frames(ryx::run<"Failed">(std::bind_front(_fail, std::ref(event))),
-                   COUNT);
+    return _frames(ryx::run<"Failed">([&event] { return _fail(event); }), COUNT);
   });
 }
 
