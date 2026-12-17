@@ -3,6 +3,9 @@
 #include "check.hpp"
 #include "started_coroutine.hpp"
 
+#if defined(_MSC_VER) && defined(_HAS_EXCEPTIONS) && !_HAS_EXCEPTIONS
+#  include <csignal>
+#endif
 #include <cstdlib>
 #include <exception>
 #include <expected>
@@ -14,9 +17,16 @@ namespace {
 
 void _exit_on_terminate()
 {
-  // ctest checks this status to distinguish std::terminate from an assertion or
-  // crash.
+  // MSVC's exception-free STL uses abort instead of the terminate handler.
+#if defined(_MSC_VER) && defined(_HAS_EXCEPTIONS) && !_HAS_EXCEPTIONS
+  _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+  const auto handler = []([[maybe_unused]] int signal) {
+    std::_Exit(91);
+  };
+  check(std::signal(SIGABRT, handler) != SIG_ERR);
+#else
   std::set_terminate([] { std::_Exit(91); });
+#endif
 }
 
 void terminate_from_match()
