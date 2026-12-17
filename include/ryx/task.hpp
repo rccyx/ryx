@@ -116,6 +116,11 @@ private:
       return false;
     }
 
+    // clang can discard the parent frame's live awaiter when this transfer is
+    // inlined.
+#ifdef __clang__
+    [[gnu::noinline]]
+#endif
     Handle await_suspend(std::coroutine_handle<> parent) noexcept
     {
       _frame.promise().continuation = parent;
