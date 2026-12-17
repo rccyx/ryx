@@ -1,7 +1,7 @@
 #ifndef RYX_RESULT_HPP
 #define RYX_RESULT_HPP
 
-#include "ryx/result/value.hpp"
+#include "ryx/result/value.hpp" // IWYU pragma: export
 
 #include <concepts>
 #include <expected>
@@ -15,12 +15,10 @@ namespace ryx {
 template <class T, class E> class [[nodiscard]] Result
 {
   template <class, class> friend class Result;
-
   static_assert(std::is_destructible_v<std::unexpected<E>>);
   using Stored = std::conditional_t<std::is_void_v<T>, void, detail::OkValue<T>>;
   using StoredError = detail::OkValue<E>; // isolate permissive error conversions
   std::expected<Stored, StoredError> _expected;
-
   template <class Self>
   static constexpr bool CAN_FORWARD_VALUE = [] {
     if constexpr (std::is_void_v<T>) {
@@ -40,7 +38,6 @@ template <class T, class E> class [[nodiscard]] Result
 public:
   using value_type = T;
   using error_type = E;
-
   template <class... Args>
     requires std::constructible_from<T, Args&&...>
   constexpr explicit Result([[maybe_unused]] std::in_place_t place, Args&&... args)
@@ -126,7 +123,10 @@ public:
     if (!self) {
       detail::_bad_value_access(std::forward<Self>(self).error());
     }
-    if constexpr (!std::is_void_v<T>) {
+    if constexpr (std::is_void_v<T>) {
+      return;
+    }
+    else {
       return *std::forward<Self>(self);
     }
   }
@@ -210,18 +210,18 @@ public:
     using Next = Result<U, E>;
     using Output = typename Next::Stored;
     // construct the new payload directly, including immovable values
+    const auto convert = [&](auto&&... values) -> Output {
+      if constexpr (std::is_void_v<U>) {
+        std::invoke(std::forward<Fn>(fn),
+                    std::forward<decltype(values)>(values).payload...);
+      }
+      else {
+        return Output(detail::FromInvoke{}, std::forward<Fn>(fn),
+                      std::forward<decltype(values)>(values).payload...);
+      }
+    };
     return Next(detail::FromInvoke{}, [&] {
-      return std::forward<Self>(self)._expected.transform(
-          [&](auto&&... values) -> Output {
-            if constexpr (std::is_void_v<U>) {
-              std::invoke(std::forward<Fn>(fn),
-                          std::forward<decltype(values)>(values).payload...);
-            }
-            else {
-              return Output(detail::FromInvoke{}, std::forward<Fn>(fn),
-                            std::forward<decltype(values)>(values).payload...);
-            }
-          });
+      return std::forward<Self>(self)._expected.transform(convert);
     });
   }
 
