@@ -39,7 +39,7 @@ cpp_sources := "find include tests -type f \\( -name '*.cpp' -o -name '*.hpp' \\
 	python3 lint/check.py
 	cmake --preset lint
 	run-clang-tidy -p build/lint -j 2 -quiet
-	mapfile -d '' -t headers < <(find include tests -type f -name '*.hpp' -print0); clang-tidy --checks='-*,misc-include-cleaner' "${headers[@]}" -- -x c++ -std=c++23 -Iinclude
+	mapfile -d '' -t headers < <(find include tests -type f -name '*.hpp' -print0); clang-tidy --checks='-*,misc-include-cleaner' "${headers[@]}" -- -x c++ -std=c++23 -Iinclude -Itests/harness
 	cppcheck --project=build/lint/compile_commands.json --enable=warning,performance,portability --error-exitcode=1 --inline-suppr --suppress=missingIncludeSystem --suppress=unmatchedSuppression --std=c++23
 
 @sanitizers: (_test "asan") (_test "ubsan")
