@@ -176,13 +176,13 @@ public:
     static_assert(COVERED, "ryx match requires exactly one on arm per tag");
     if constexpr (COVERED) {
       using OnFailure = MatchArms<std::decay_t<Arms>...>;
+      using Handlers = Terminal<ValueArm<std::decay_t<OnValue>, Value>, OnFailure>;
       using Output =
           decltype(_match_return<Value, std::decay_t<OnValue>, OnFailure>(
               Failures{}));
-      return _finish<typename Output::Value, Output::ASYNC>(Terminal{
-          .on_value = ValueArm<std::decay_t<OnValue>, Value>{std::forward<OnValue>(
-              on_value)},
-          .on_failure = OnFailure{std::forward<Arms>(arms)...}});
+      return _finish<typename Output::Value, Output::ASYNC>(
+          Handlers{.on_value = {std::forward<OnValue>(on_value)},
+                   .on_failure = {std::forward<Arms>(arms)...}});
     }
   }
 
