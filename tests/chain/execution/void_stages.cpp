@@ -4,7 +4,6 @@
 #include "started_coroutine.hpp"
 
 #include <concepts>
-#include <cstdlib>
 #include <expected>
 #include <memory>
 #include <string>
@@ -12,7 +11,6 @@
 #include <tuple>
 #include <utility>
 #include <variant>
-#include <vector>
 
 namespace {
 
@@ -24,18 +22,21 @@ using ryx::Result;
 void void_stage_passes_no_argument_and_failure_stops_chain()
 {
   using Failure = ryx::Failure<"NullFailed", std::unique_ptr<int>>;
-  auto plan =
-      ryx::run<"VoidFailed">([]() -> Result<void, Code> { return ok(); })
-          .next<"NullFailed">([]() -> Result<void, std::unique_ptr<int>> {
-            return err(std::make_unique<int>(42));
-          })
-          .next<"PublishFailed">([]() -> Result<void, Code> { std::abort(); });
+  bool published = false;
+  auto plan = ryx::run<"VoidFailed">([]() -> Result<void, Code> { return ok(); })
+                  .next<"NullFailed">([]() -> Result<void, std::unique_ptr<int>> {
+                    return err(std::make_unique<int>(42));
+                  })
+                  .next<"PublishFailed">([&]() -> Result<void, Code> {
+                    published = true;
+                    return ok();
+                  });
   using Outcome =
       Result<void, std::variant<ryx::Failure<"VoidFailed", Code>, Failure,
                                 ryx::Failure<"PublishFailed", Code>>>;
   static_assert(std::same_as<typename decltype(plan)::Outcome, Outcome>);
   const Outcome outcome(std::move(plan));
-  check(!outcome);
+  check(!outcome && !published);
   check(*check_alternative<Failure>(outcome.error()).cause == 42);
 }
 
@@ -83,9 +84,11 @@ StartedCoroutine matches_async_void_success()
     co_return std::expected<void, bool>{};
   };
   bool matched = false;
+  bool failed = false;
   co_await ryx::run<"VoidFailed">(stage).match(
-      [&] { matched = true; }, ryx::on<"VoidFailed">([](auto&) { check(false); }));
-  check(matched);
+      [&] { matched = true; },
+      ryx::on<"VoidFailed">([&](auto&) { failed = true; }));
+  check(matched && !failed);
 }
 
 StartedCoroutine matches_move_only_terminal_output()

@@ -105,6 +105,12 @@ void stops_at_first_failed_segment(Checkpoint stop)
 void nested_suffix_routes_failure_in_its_own_scope(bool child_fails)
 {
   ManualEvent event;
+  const auto child = [&]() -> std::expected<int, int> {
+    if (child_fails) {
+      return std::unexpected(1);
+    }
+    return 42;
+  };
   auto plan =
       ryx::run<"Start">([] { return std::expected<void, int>{}; })
           .next([&] {
@@ -112,12 +118,7 @@ void nested_suffix_routes_failure_in_its_own_scope(bool child_fails)
                      co_await event;
                      co_return std::expected<void, int>{};
                    })
-                .next<"Child">([&]() -> std::expected<int, int> {
-                  if (child_fails) {
-                    return std::unexpected(1);
-                  }
-                  return 42;
-                })
+                .next<"Child">(child)
                 .ctx<"child">();
           })
           .next<"Parent">([](int value) -> std::expected<int, int> {
@@ -130,7 +131,10 @@ void nested_suffix_routes_failure_in_its_own_scope(bool child_fails)
   const auto run = capture_awaited(std::move(plan), outcome);
   check(event.has_waiter() && !outcome);
   event.signal();
-  check(run.done() && outcome.has_value());
+  check(run.done());
+  if (!outcome.has_value()) {
+    fail_check();
+  }
   check(!*outcome);
   if (child_fails) {
     using Fault =

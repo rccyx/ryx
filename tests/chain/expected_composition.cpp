@@ -9,7 +9,6 @@
 #include <tuple>
 #include <utility>
 #include <variant>
-#include <vector>
 
 namespace {
 
@@ -52,12 +51,19 @@ ryx::Result<User, AuthError> _authenticate(User& user, std::string_view password
   if (password != "valid") {
     return ryx::err(AuthError::rejected);
   }
-  return ryx::ok(std::move(user));
+  return ryx::ok(user);
 }
 
 std::expected<Session, bool> _session(const User& user)
 {
   return Session{user.id + 1};
+}
+
+auto _session_data(User& user)
+{
+  return _session(user).transform([&user](Session session) {
+    return LoginData{.user = user, .session = session};
+  });
 }
 
 auto _login(int id, std::string password)
@@ -68,11 +74,7 @@ auto _login(int id, std::string password)
       })
       .msg<"invalid credentials">()
       .next([](User& user) {
-        return ryx::run<"SessionFailed">([&user] {
-                 return _session(user).transform([&user](Session session) {
-                   return LoginData{std::move(user), session};
-                 });
-               })
+        return ryx::run<"SessionFailed">([&user] { return _session_data(user); })
             .next<"TokenFailed">([](LoginData& data) -> ryx::Result<int, bool> {
               return ryx::ok(data.user.id + data.session.id);
             })
@@ -112,8 +114,8 @@ void preserves_nested_tags_and_messages_when_transforming_outcomes()
   auto mapped = failure.transform([](int) -> std::string { fail_check(); });
   check(!mapped);
   const auto& error = check_alternative<AuthFailure>(mapped.error());
-  check(error.tag() == "AuthenticationFailed");
-  check(error.msg() == "invalid credentials");
+  check(AuthFailure::tag() == "AuthenticationFailed");
+  check(AuthFailure::msg() == "invalid credentials");
   check(error.cause == AuthError::rejected);
   check(error.ctx == std::tuple{"login"});
 

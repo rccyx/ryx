@@ -8,7 +8,6 @@
 #include <tuple>
 #include <utility>
 #include <variant>
-#include <vector>
 
 namespace {
 
@@ -46,43 +45,45 @@ using WriteFailure =
     ryx::Failure<"WriteFailed", bool, "", std::tuple<std::string>>;
 using Outcome = ryx::Result<std::string, std::variant<ReadFailure, WriteFailure>>;
 
+auto _read_configuration(ReadPolicy policy, Observation& observed)
+{
+  const std::expected<int, ReadError> raw =
+      policy.input == 0
+          ? std::expected<int, ReadError>(std::unexpect, ReadError::unavailable)
+          : std::expected<int, ReadError>(policy.input);
+
+  return raw
+      .transform([&](int value) {
+        ++observed.transforms;
+        return std::to_string(value);
+      })
+      .and_then(
+          [&](const std::string& value) -> std::expected<std::string, ReadError> {
+            ++observed.validations;
+            if (value.starts_with('-')) {
+              return std::unexpected(ReadError::invalid);
+            }
+            return value;
+          })
+      .or_else([&](ReadError cause) -> std::expected<std::string, ReadError> {
+        ++observed.recoveries;
+        check(cause == ReadError::unavailable || cause == ReadError::invalid);
+        if (policy.recover) {
+          return "backup";
+        }
+        return std::unexpected(ReadError::exhausted);
+      })
+      .transform_error([&](ReadError cause) {
+        ++observed.translations;
+        check(cause == ReadError::exhausted);
+        return ConfigError::unavailable;
+      });
+}
+
 auto _configuration(ReadPolicy policy, Observation& observed)
 {
-  return ryx::run<"ReadFailed">([=, &observed] {
-           const std::expected<int, ReadError> raw =
-               policy.input == 0 ? std::expected<int, ReadError>(
-                                       std::unexpect, ReadError::unavailable)
-                                 : std::expected<int, ReadError>(policy.input);
-
-           return raw
-               .transform([&](int value) {
-                 ++observed.transforms;
-                 return std::to_string(value);
-               })
-               .and_then([&](std::string value)
-                             -> std::expected<std::string, ReadError> {
-                 ++observed.validations;
-                 if (value.starts_with('-')) {
-                   return std::unexpected(ReadError::invalid);
-                 }
-                 return value;
-               })
-               .or_else(
-                   [&](ReadError cause) -> std::expected<std::string, ReadError> {
-                     ++observed.recoveries;
-                     check(cause == ReadError::unavailable ||
-                           cause == ReadError::invalid);
-                     if (policy.recover) {
-                       return "backup";
-                     }
-                     return std::unexpected(ReadError::exhausted);
-                   })
-               .transform_error([&](ReadError cause) {
-                 ++observed.translations;
-                 check(cause == ReadError::exhausted);
-                 return ConfigError::unavailable;
-               });
-         })
+  return ryx::run<"ReadFailed">(
+             [=, &observed] { return _read_configuration(policy, observed); })
       .msg<"configuration unavailable">()
       .next<"WriteFailed">(
           [&](std::string& value) -> std::expected<std::string, bool> {
@@ -122,8 +123,8 @@ void native_failure_translation_preserves_stage_identity()
   Outcome result = _configuration({.input = -1, .recover = false}, observed);
   check(!result);
   const auto& failure = check_alternative<ReadFailure>(result.error());
-  check(failure.tag() == "ReadFailed");
-  check(failure.msg() == "configuration unavailable");
+  check(ReadFailure::tag() == "ReadFailed");
+  check(ReadFailure::msg() == "configuration unavailable");
   check(failure.cause == ConfigError::unavailable);
   check(failure.ctx == std::tuple{"loading configuration"});
   check(observed.transforms == 1 && observed.validations == 1);

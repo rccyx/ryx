@@ -8,7 +8,6 @@
 #include <memory>
 #include <optional>
 #include <utility>
-#include <variant>
 
 namespace {
 
@@ -73,6 +72,7 @@ StartedCoroutine _execute(int input, Transfer& transfer)
         check_alternative<ryx::Failure<"FetchFailed", FetchError>>(mapped.error())
             .cause == FetchError::unavailable);
   }
+  co_return;
 }
 
 void moves_native_and_custom_payloads_through_suspension()
