@@ -29,7 +29,7 @@ template <std::size_t N> struct InlineText
   // longer fields use the library's optimized C-string length routine;
   // an extra terminator also bounds reads of fully populated arrays.
   static constexpr bool USE_LENGTH = N > 16;
-  char text[N + USE_LENGTH];
+  char text[N + static_cast<std::size_t>(USE_LENGTH)];
 
   explicit InlineText(const char (&source)[N]) noexcept
   {

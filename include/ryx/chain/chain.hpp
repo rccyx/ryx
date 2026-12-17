@@ -85,8 +85,8 @@ public:
   }
 
   template <class Previous, class Fn>
-  explicit Chain(std::in_place_t, Previous&& previous, Fn&& fn,
-                 Frames&& frames = {})
+  explicit Chain([[maybe_unused]] std::in_place_t place, Previous&& previous,
+                 Fn&& fn, Frames&& frames = {})
       : _tail{.previous = std::forward<Previous>(previous),
               .operation = {std::forward<Fn>(fn)}}
       , _frames(std::move(frames))
@@ -94,7 +94,8 @@ public:
   }
 
   template <class... Args>
-  explicit Chain(Tail&& tail, std::in_place_t, Args&&... args)
+  explicit Chain(Tail&& tail, [[maybe_unused]] std::in_place_t place,
+                 Args&&... args)
       : _tail(std::move(tail))
       , _frames(std::forward<Args>(args)...)
   {
@@ -197,7 +198,7 @@ private:
       }
     };
 
-    OutcomeFailure<Outcome> on_failure;
+    const OutcomeFailure<Outcome> on_failure;
     return _finish<Outcome>(
         Terminal{.on_value = on_value, .on_failure = on_failure});
   }
