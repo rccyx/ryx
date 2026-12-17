@@ -11,7 +11,8 @@ fail_check(std::source_location where = std::source_location::current())
 {
   std::fprintf(stderr, "%s:%u: check failed\n", where.file_name(),
                static_cast<unsigned>(where.line()));
-  std::abort();
+  std::fflush(stderr);
+  std::_Exit(EXIT_FAILURE);
 }
 
 inline void check(bool condition,
