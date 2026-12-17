@@ -4,7 +4,7 @@
 
 #include <cstddef>
 
-#if defined(__cpp_exceptions)
+#ifdef __cpp_exceptions
 #  error "the task producer must compile with exceptions disabled"
 #endif
 

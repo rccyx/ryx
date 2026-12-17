@@ -38,7 +38,7 @@ public:
   {
   }
 
-  Record(Record&& source)
+  Record(Record&& source) noexcept(false)
       : _destructions(source._destructions)
   {
     throw TransferError{source._number};

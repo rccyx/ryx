@@ -6,8 +6,10 @@
 
 #include <optional>
 
-#if !defined(__cpp_exceptions)
-#  error "the task consumer must compile with exceptions enabled"
+#ifdef __cpp_exceptions
+static_assert(__cpp_exceptions >= 199711L);
+#else
+static_assert(false, "the task consumer must compile with exceptions enabled");
 #endif
 
 int main()
