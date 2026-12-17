@@ -34,8 +34,21 @@ install(EXPORT ryxTargets
 
 # guard all developer tooling, warnings, sanitizers, and tests so they never leak into downstream consumers.
 if(PROJECT_IS_TOP_LEVEL)
-  if(NOT DEFINED CMAKE_CXX_STANDARD OR CMAKE_CXX_STANDARD MATCHES "^(98|11|14|17|20)$")
+  if(NOT DEFINED CMAKE_CXX_STANDARD)
     set(CMAKE_CXX_STANDARD 23)
+  elseif(CMAKE_CXX_STANDARD MATCHES "^(98|11|14|17|20)$")
+    message(FATAL_ERROR "Ryx requires C++23 or later")
+  endif()
+
+  # these are some known toolchain floors. Other compilers must implement the C++23 contract.
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 14)
+    message(FATAL_ERROR "Ryx requires GCC 14 or later")
+  elseif(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 19)
+    message(FATAL_ERROR "Ryx requires Clang 19 or later")
+  elseif(CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 17)
+    message(FATAL_ERROR "Ryx requires Xcode 16.4 (Apple Clang 17) or later")
+  elseif(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 19.52.37029)
+    message(FATAL_ERROR "Ryx requires stable MSVC 19.52.37029 or later")
   endif()
   set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
