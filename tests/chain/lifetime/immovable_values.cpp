@@ -30,7 +30,7 @@ void promotes_sync_prefix_with_immovable_value()
 
   std::optional<std::size_t> output;
   check(capture_awaited(std::move(pending), output).done());
-  check(output == 1);
+  check(output == std::size_t{1});
 }
 
 void sync_suffix_retains_immovable_value_after_async()
@@ -59,7 +59,7 @@ void sync_suffix_retains_immovable_value_after_async()
               },
               ryx::on<"FetchFailed">(fail), ryx::on<"OwnerFailed">(fail),
               ryx::on<"BorrowFailed">(fail));
-  check(resume_awaited<std::size_t>(event, std::move(pending)) == 42);
+  check(resume_awaited<std::size_t>(event, std::move(pending)) == std::size_t{42});
   check(alive == 0);
 }
 
