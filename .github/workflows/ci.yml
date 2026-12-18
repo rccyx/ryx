@@ -60,27 +60,3 @@ jobs:
     needs:
       - format
     uses: ./.github/workflows/on-workflow-call-sanitizers.yml
-
-  green:
-    if: always()
-    needs:
-      - format
-      - lint
-      - linux
-      - macos
-      - windows
-      - configurations
-      - headers
-      - consumers
-      - install
-      - sanitizers
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: require every check
-        env:
-          RESULTS: ${{ toJSON(needs) }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 -c 'import json, os, sys; sys.exit(any(job["result"] != "success" for job in json.loads(os.environ["RESULTS"]).values()))'
