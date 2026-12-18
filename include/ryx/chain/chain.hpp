@@ -211,7 +211,7 @@ private:
   }
 
   template <class R, bool AsyncArms = false, class OnValue, class OnFailure>
-  auto _finish(Terminal<OnValue, OnFailure> terminal)
+  auto _finish(Terminal<OnValue, OnFailure>&& terminal)
   {
     if constexpr (ASYNC || AsyncArms) {
       return AsyncExecutor::run<R>(std::move(*this), std::move(terminal));
