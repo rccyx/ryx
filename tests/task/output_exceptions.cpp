@@ -17,6 +17,7 @@ struct FailOnExit
   ~FailOnExit() noexcept(false)
   {
     if (fail) {
+      // cppcheck-suppress exceptThrowInDestructor
       throw std::runtime_error("cleanup failed");
     }
   }
