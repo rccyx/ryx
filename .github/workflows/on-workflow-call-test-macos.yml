@@ -69,3 +69,19 @@ jobs:
             -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DCMAKE_CXX_STANDARD=23
             ${{ matrix.exceptions == 'off' && '-DDISABLE_EXCEPTIONS=ON' || '' }}
           flags: ${{ matrix.exceptions == 'off' && matrix.target.flags_off || matrix.target.flags_on }}
+      - name: diagnose nested exceptions
+        if: failure() && matrix.target.compiler == 'gcc-16' && matrix.config == 'Debug' && matrix.exceptions == 'on'
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$CXX" -std=c++23 -g -O0 .github/fixtures/nested_exception.cpp -o "$RUNNER_TEMP/nested_exception"
+          if "$RUNNER_TEMP/nested_exception"; then
+            echo 'Standalone nested exception traversal passed'
+          else
+            echo 'Standalone nested exception traversal failed'
+          fi
+          program=build/test/tests/integration/ryx_invoice_request
+          if [[ -x "$program" ]]; then
+            lldb --batch -o run -k 'thread backtrace all' -- "$program"
+          fi
