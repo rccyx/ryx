@@ -74,7 +74,7 @@ public:
       std::rethrow_exception(_get<std::exception_ptr>());
     }
     assert(_state == State::value);
-    return std::move(_get<T>());
+    return T(std::move(_get<T>()));
   }
 
 private:
