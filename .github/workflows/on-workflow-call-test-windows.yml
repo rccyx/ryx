@@ -76,3 +76,19 @@ jobs:
             -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DCMAKE_CXX_STANDARD=23
             ${{ matrix.exceptions == 'off' && '-DDISABLE_EXCEPTIONS=ON' || '' }}
           flags: ${{ matrix.exceptions == 'off' && matrix.target.flags_off || matrix.target.flags_on }}
+      - name: diagnose async execution crash
+        if: failure() && matrix.target.compiler == 'msvc-19.52' && matrix.target.arch == 'x86_64' && matrix.config == 'Debug' && matrix.exceptions == 'on'
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          $program = 'build/test/tests/chain/Debug/ryx_chain_execution_async_segments.exe'
+          $debugger = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
+          if (!(Test-Path $program)) {
+            Write-Host 'Async test was not built'
+            exit 0
+          }
+          if (!(Test-Path $debugger)) {
+            Write-Host 'CDB is unavailable on this runner'
+            exit 0
+          }
+          & $debugger -G -c 'sxe av; g; .exr -1; kP; q' $program
