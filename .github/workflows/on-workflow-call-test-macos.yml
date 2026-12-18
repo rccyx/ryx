@@ -12,8 +12,6 @@ jobs:
       ${{ matrix.exceptions == 'off' && format('-DCMAKE_CXX_FLAGS={0}', matrix.target.flags_off) || '' }}
       ${{ matrix.exceptions == 'on' && matrix.target.flags_on != '' && format('-DCMAKE_CXX_FLAGS={0}', matrix.target.flags_on) || '' }})
     runs-on: ${{ matrix.target.runner }}
-    # on Homebrew's g++-16 (16.2.0) arm64 Debug returns empty nested_ptr().
-    continue-on-error: ${{ matrix.target.compiler == 'gcc-16' && matrix.config == 'Debug' && matrix.exceptions == 'on' }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -52,6 +50,17 @@ jobs:
             stl: 'libstdc++'
             flags_on: ''
             flags_off: '-fno-exceptions -fno-rtti'
+        exclude:
+          # Homebrew's g++-16 (16.2.0) arm64 Debug returns an empty nested_ptr() with exceptions enabled.
+          - target:
+              runner: macos-15
+              compiler: 'gcc-16'
+              arch: 'arm64'
+              stl: 'libstdc++'
+              flags_on: ''
+              flags_off: '-fno-exceptions -fno-rtti'
+            config: Debug
+            exceptions: 'on'
     steps:
       - name: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -71,19 +80,3 @@ jobs:
             -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DCMAKE_CXX_STANDARD=23
             ${{ matrix.exceptions == 'off' && '-DDISABLE_EXCEPTIONS=ON' || '' }}
           flags: ${{ matrix.exceptions == 'off' && matrix.target.flags_off || matrix.target.flags_on }}
-      - name: diagnose nested exceptions
-        if: failure() && matrix.target.compiler == 'gcc-16' && matrix.config == 'Debug' && matrix.exceptions == 'on'
-        timeout-minutes: 2
-        shell: bash
-        run: |
-          set -euo pipefail
-          "$CXX" -std=c++23 -g -O0 .github/fixtures/nested_exception.cpp -o "$RUNNER_TEMP/nested_exception"
-          if "$RUNNER_TEMP/nested_exception"; then
-            echo 'Standalone nested exception traversal passed'
-          else
-            echo 'Standalone nested exception traversal failed'
-          fi
-          program=build/test/tests/integration/ryx_invoice_request
-          if [[ -x "$program" ]]; then
-            lldb --batch -o run -k 'thread backtrace all' -- "$program"
-          fi
