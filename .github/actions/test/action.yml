@@ -37,9 +37,15 @@ runs:
       shell: bash
       env:
         CONFIG: ${{ inputs.config }}
-      run: cmake --build --preset test --config "$CONFIG" --parallel 2
+        MSYS2_ARG_CONV_EXCL: "*"
+      run: |
+        if [[ "$CMAKE_GENERATOR" == "Visual Studio"* ]]; then
+          cmake --build --preset test --config "$CONFIG" --parallel 2 -- "/clp:Verbosity=minimal;Summary"
+        else
+          cmake --build --preset test --config "$CONFIG" --parallel 2
+        fi
     - name: test
       shell: bash
       env:
         CONFIG: ${{ inputs.config }}
-      run: ctest --preset test -C "$CONFIG" --no-tests=error --timeout 30
+      run: ctest --preset test -C "$CONFIG" --no-tests=error --timeout 30 --parallel 4 --output-on-failure
