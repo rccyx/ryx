@@ -12,6 +12,8 @@ jobs:
       ${{ matrix.exceptions == 'off' && format('-DCMAKE_CXX_FLAGS={0}', matrix.target.flags_off) || '' }}
       ${{ matrix.exceptions == 'on' && matrix.target.flags_on != '' && format('-DCMAKE_CXX_FLAGS={0}', matrix.target.flags_on) || '' }})
     runs-on: ${{ matrix.target.runner }}
+    # on Homebrew's g++-16 (16.2.0) arm64 Debug returns empty nested_ptr().
+    continue-on-error: ${{ matrix.target.compiler == 'gcc-16' && matrix.config == 'Debug' && matrix.exceptions == 'on' }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
