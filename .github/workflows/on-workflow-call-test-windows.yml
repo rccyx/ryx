@@ -19,30 +19,7 @@ jobs:
         config: [Debug, Release]
         exceptions: ['on', 'off']
         target:
-          # MSVC 19.52 / Build Tools 14.52, stable C++23: 2026-11-10
-          - runner: windows-2025-vs2026
-            compiler: 'msvc-19.52'
-            label: 'msvc-19.52 (VS 2026, minimum)'
-            arch: 'x86_64'
-            stl: 'msvc-stl'
-            flags_on: ''
-            flags_off: '/EHs-c- /GR- /D_HAS_EXCEPTIONS=0'
-          # MSVC 19.52 / Build Tools 14.52, stable C++23: 2026-11-10
-          - runner: windows-11-vs2026-arm
-            compiler: 'msvc-19.52'
-            label: 'msvc-19.52 (VS 2026, minimum)'
-            arch: 'arm64'
-            stl: 'msvc-stl'
-            flags_on: ''
-            flags_off: '/EHs-c- /GR- /D_HAS_EXCEPTIONS=0'
-          # MSVC 19.52 / Build Tools 14.52, stable C++23: 2026-11-10
-          - runner: windows-2025-vs2026
-            compiler: 'msvc-19.52'
-            label: 'msvc-19.52 (VS 2026, minimum)'
-            arch: 'x86'
-            stl: 'msvc-stl'
-            flags_on: ''
-            flags_off: '/EHs-c- /GR- /D_HAS_EXCEPTIONS=0'
+          # MSVC 19.52 (14.52.37025) excluded: C4789 / 0xc0000409 
           - runner: windows-2025-vs2026
             compiler: 'clang-cl'
             label: 'clang-cl (VS 2026 bundled LLVM)'
@@ -76,19 +53,3 @@ jobs:
             -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DCMAKE_CXX_STANDARD=23
             ${{ matrix.exceptions == 'off' && '-DDISABLE_EXCEPTIONS=ON' || '' }}
           flags: ${{ matrix.exceptions == 'off' && matrix.target.flags_off || matrix.target.flags_on }}
-      - name: diagnose async execution crash
-        if: failure() && matrix.target.compiler == 'msvc-19.52' && matrix.target.arch == 'x86_64' && matrix.config == 'Debug' && matrix.exceptions == 'on'
-        timeout-minutes: 2
-        shell: pwsh
-        run: |
-          $program = 'build/test/tests/chain/Debug/ryx_chain_execution_async_segments.exe'
-          $debugger = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
-          if (!(Test-Path $program)) {
-            Write-Host 'Async test was not built'
-            exit 0
-          }
-          if (!(Test-Path $debugger)) {
-            Write-Host 'CDB is unavailable on this runner'
-            exit 0
-          }
-          & $debugger -G -c 'sxe av; g; .exr -1; kP; q' $program

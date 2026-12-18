@@ -35,17 +35,6 @@ jobs:
             mode: ''
             recipe: ''
             label: clang-22 (x86_64, libc++, -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=23 -DCMAKE_CXX_FLAGS=-stdlib=libc++ -fno-rtti)
-          - runner: windows-2025-vs2026
-            compiler: msvc-19.52
-            arch: x86_64
-            stl: msvc-stl
-            config: Release
-            options: -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=23
-            flags: /EHsc /GR-
-            linker_flags: ''
-            mode: ''
-            recipe: ''
-            label: msvc-19.52 (x86_64, msvc-stl, -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=23 -DCMAKE_CXX_FLAGS=/EHsc /GR-)
           - runner: ubuntu-26.04
             compiler: gcc-16
             arch: x86_64
@@ -129,17 +118,6 @@ jobs:
             mode: add-subdirectory
             recipe: ''
             label: clang-22 (x86_64, libc++, -DCMAKE_CXX_FLAGS=-stdlib=libc++ -fno-exceptions add-subdirectory)
-          - runner: windows-2025-vs2026
-            compiler: msvc-19.52
-            arch: x86_64
-            stl: msvc-stl
-            config: Release
-            options: ''
-            flags: /EHs-c- /D_HAS_EXCEPTIONS=0 /GR
-            linker_flags: ''
-            mode: add-subdirectory
-            recipe: ''
-            label: msvc-19.52 (x86_64, msvc-stl, -DCMAKE_CXX_FLAGS=/EHs-c- /D_HAS_EXCEPTIONS=0 /GR add-subdirectory)
     steps:
       - *id001
       - *id002

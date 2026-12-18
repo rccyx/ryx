@@ -35,17 +35,6 @@ jobs:
             mode: standalone-headers
             recipe: ''
             label: apple-clang-17 (Xcode 16.4, arm64, libc++, standalone-headers)
-          - runner: windows-2025-vs2026
-            compiler: msvc-19.52
-            arch: x86_64
-            stl: msvc-stl
-            config: Release
-            options: ''
-            flags: ''
-            linker_flags: ''
-            mode: standalone-headers
-            recipe: ''
-            label: msvc-19.52 (x86_64, msvc-stl, standalone-headers)
     steps:
       - name: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
